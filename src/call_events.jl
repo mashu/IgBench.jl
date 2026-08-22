@@ -30,7 +30,8 @@ function miss_read_record(gold::CallRecord, sp::Span, len::Int)
     )
 end
 
-function collect_miss_reads(pred, gold, pred_call, gold_call, gold_span)
+function collect_miss_reads(pred, gold, pred_call, gold_call, gold_span;
+                            include_reads::Bool = true)
     n = 0
     lens = Int[]
     reads = Dict{String,Any}[]
@@ -42,18 +43,21 @@ function collect_miss_reads(pred, gold, pred_call, gold_call, gold_span)
         sp = gold_span(g)
         len = isempty(sp) ? 0 : length(sp)
         isempty(sp) || push!(lens, len)
-        push!(reads, miss_read_record(g, sp, len))
+        include_reads && push!(reads, miss_read_record(g, sp, len))
     end
     n, lens, reads
 end
 
-"""Gold span-length histograms plus FASTA-ready reads for missed calls."""
+"""Gold span-length histograms. Sequences are omitted unless `include_reads`."""
 function call_miss_hists(pred::AbstractVector{CallRecord}, gold::AbstractVector{CallRecord},
-                         panel, tool)
+                         panel, tool; include_reads::Bool = true)
     length(pred) == length(gold) || error("pred/ref length mismatch")
-    nv, vlen, vreads = collect_miss_reads(pred, gold, r -> r.v_call, r -> r.v_call, r -> r.v_span)
-    nd, dlen, dreads = collect_miss_reads(pred, gold, r -> r.d_call, r -> r.d_call, r -> r.d_span)
-    nj, jlen, jreads = collect_miss_reads(pred, gold, r -> r.j_call, r -> r.j_call, r -> r.j_span)
+    nv, vlen, vreads = collect_miss_reads(pred, gold, r -> r.v_call, r -> r.v_call, r -> r.v_span;
+                                          include_reads)
+    nd, dlen, dreads = collect_miss_reads(pred, gold, r -> r.d_call, r -> r.d_call, r -> r.d_span;
+                                          include_reads)
+    nj, jlen, jreads = collect_miss_reads(pred, gold, r -> r.j_call, r -> r.j_call, r -> r.j_span;
+                                          include_reads)
     Dict{String,Any}(
         "panel" => String(panel),
         "pred" => String(tool),

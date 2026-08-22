@@ -155,6 +155,9 @@ end
     @test mh["d_reads"][1]["sequence_id"] == "b"
     @test mh["d_reads"][1]["length"] == 5
     @test mh["d_reads"][1]["sequence"] == "BBB"
+    mh_bins = IgBench.call_miss_hists(pred_span, gold_span, "p", "t"; include_reads = false)
+    @test mh_bins["d_miss"] == 1
+    @test isempty(mh_bins["d_reads"])
     gtrim = CallRecord("r1", "NNNNTTGGGNNN", "V", "IGHD1", "J",
                        Span(1, 4), Span(5, 9), Span(10, 12))
     ptrim = CallRecord("r1", "NNNNTTGGGNNN", "V", "", "J",
@@ -214,10 +217,20 @@ end
     @test isfile(joinpath(outdir, "metrics.json"))
     @test isfile(joinpath(outdir, "summary.md"))
     @test isfile(joinpath(outdir, "report.html"))
+    @test isfile(joinpath(outdir, "report.json"))
     @test isfile(joinpath(outdir, "manifest.json"))
     @test isfile(joinpath(outdir, "span_gallery.json"))
     @test isfile(joinpath(outdir, "call_miss.json"))
     html = read(joinpath(outdir, "report.html"), String)
+    gallery_json = read(joinpath(outdir, "span_gallery.json"), String)
+    miss_json = JSON.parsefile(joinpath(outdir, "call_miss.json"))
+    report_json = JSON.parsefile(joinpath(outdir, "report.json"))
+    @test !occursin("\"gold_gl_seq\"", html)
+    @test !occursin("\"gold_gl_seq\"", gallery_json)
+    @test !occursin("\"msa\":", gallery_json)
+    @test report_json["schema_version"] == IgBench.SCHEMA_VERSION
+    @test isempty(miss_json[1]["d_reads"])
+    @test isempty(miss_json[1]["v_reads"])
     @test occursin("smoke", html)
     @test occursin("window.IGBENCH", html)
     @test occursin("id=\"sim-download\"", html)
@@ -277,7 +290,8 @@ end
     @test occursin("Download FASTA", html)
     @test occursin("exportOffsetFasta", html)
     @test occursin("loser_reads", html)
-    @test occursin("column-tool bars", html)
+    @test occursin("Alignments are not stored in this file", html)
+    @test occursin("computed from AIRR", html)
     @test occursin("winner_delta=", html)
     @test occursin("is not in this pair", html)
     @test occursin("span-exact-summary", html)
@@ -665,4 +679,10 @@ end
     @test sh_start["closer"]["win"][2][1] == 0.0
     @test all(c -> c["n"] == 0, sh_start["contrasts"])
     @test all(c -> isempty(c["loser_reads"]), sh_start["contrasts"])
+
+    lean = span_gallery(preds, gold, gp, "p"; n_sample = 0, store_samples = false,
+                        rng = MersenneTwister(6), tool_order = ["igblast", "swig"])
+    lean_start = only(filter(c -> c["locus"] == "v" && c["kind"] == "start", lean))
+    @test lean_start["closer"]["win"][2][1] == 1.0
+    @test all(c -> isempty(c["samples"]) && isempty(c["loser_reads"]), lean_start["contrasts"])
 end

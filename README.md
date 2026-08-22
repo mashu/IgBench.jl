@@ -81,9 +81,19 @@ julia --project=. scripts/run_bench.jl \
   --out runs/full/demo
 ```
 
+## Viewer
+
+Static TypeScript app in `web/` (Vite). It reads compact `report.json` — not the AIRR corpus.
+
+```bash
+cd web && npm install && npm run dev
+```
+
+Then open the demo, drop a run’s `report.json`, or pass `?run=https://…/report.json`. GitHub Pages can host this later; the Julia package does not embed sequences or MSAs in the report.
+
 ## Run artifacts (dashboard-ready)
 
-A run is a **directory**. Filenames inside it are fixed (`report.html`, `summary.md`,
+A run is a **directory**. Filenames inside it are fixed (`report.json`, `summary.md`,
 `metrics.json`, …). A new report is a new `--out` directory; the same path overwrites.
 
 ```
@@ -91,12 +101,24 @@ runs/<mode>/<id>/
   manifest.json
   panels.json
   predictions/<panel>__<tool>.airr.tsv.gz
+  simulations/<panel>.airr.tsv.gz   # gold
   metrics.jsonl          # one row per panel×compare×metric (+ step tags)
   metrics.json
   timing.json
+  span_gallery.json      # compact offset hists + closer matrix (no MSA)
+  call_miss.json         # miss-length bins (no sequences)
+  report.json            # viewer payload (same compact fields)
   summary.md             # full mode
-  report.html            # full mode; self-contained, open in a browser
+  report.html            # full mode; compact JSON inlined
 ```
+
+Per-read sequences stay in gzipped AIRR. The HTML/JSON report does **not** embed
+MSAs or sequences. Interactive alignments are meant to be computed later from
+AIRR (static TypeScript viewer in `web/`).
+
+IgFormer (and any other client) should keep using [`run_suite`](@ref) as a
+library: [`DiagnosticMode`](@ref) writes `metrics.jsonl` only; [`FullReportMode`](@ref)
+adds the compact report plus predictions for other tools to compare.
 
 ## Extending
 

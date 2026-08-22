@@ -188,10 +188,12 @@ function run_suite(suite::BenchSuite;
             rng = MersenneTwister(hash(data.id))
             tool_order = [tool_name(t) for t in suite.tools]
             append!(gallery_rows, span_gallery(preds, data.gold, data.germline, data.id;
-                                               rng, tool_order))
+                                               rng, tool_order, n_sample = 0,
+                                               store_samples = false))
             for t in tool_order
                 haskey(preds, t) || continue
-                push!(miss_rows, call_miss_hists(preds[t], data.gold, data.id, t))
+                push!(miss_rows, call_miss_hists(preds[t], data.gold, data.id, t;
+                                                 include_reads = false))
             end
         end
     end

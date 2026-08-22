@@ -1,0 +1,108 @@
+{
+  "schema_version": 13,
+  "suite": "demo",
+  "mode": "full",
+  "step": null,
+  "tags": {},
+  "tools": ["igblast", "igformer"],
+  "panels": {
+    "sim_human__assign=KI__sim=all": {
+      "label": "human · assign KI · sim all",
+      "species": "human",
+      "n": 20000,
+      "kind": "sim"
+    }
+  },
+  "metrics": [
+    {
+      "panel": "sim_human__assign=KI__sim=all",
+      "pred": "igblast",
+      "ref": ":gold",
+      "metric": "allele",
+      "species": "human",
+      "v": 0.961,
+      "d": 0.704,
+      "j": 0.948,
+      "n": 20000,
+      "v_n": 20000,
+      "d_n": 18420,
+      "j_n": 20000
+    },
+    {
+      "panel": "sim_human__assign=KI__sim=all",
+      "pred": "igformer",
+      "ref": ":gold",
+      "metric": "allele",
+      "species": "human",
+      "v": 0.973,
+      "d": 0.812,
+      "j": 0.955,
+      "n": 20000,
+      "v_n": 20000,
+      "d_n": 18420,
+      "j_n": 20000
+    },
+    {
+      "panel": "sim_human__assign=KI__sim=all",
+      "pred": "igblast",
+      "ref": ":gold",
+      "metric": "span_exact",
+      "species": "human",
+      "v": 0.881,
+      "d": 0.412,
+      "j": 0.790,
+      "n": 20000,
+      "v_n": 20000,
+      "d_n": 18420,
+      "j_n": 20000
+    },
+    {
+      "panel": "sim_human__assign=KI__sim=all",
+      "pred": "igformer",
+      "ref": ":gold",
+      "metric": "span_exact",
+      "species": "human",
+      "v": 0.902,
+      "d": 0.538,
+      "j": 0.821,
+      "n": 20000,
+      "v_n": 20000,
+      "d_n": 18420,
+      "j_n": 20000
+    },
+    {
+      "panel": "sim_human__assign=KI__sim=all",
+      "pred": "igformer",
+      "ref": "igblast",
+      "metric": "allele",
+      "species": "human",
+      "v": 0.944,
+      "d": 0.671,
+      "j": 0.931,
+      "n": 20000,
+      "v_n": 20000,
+      "d_n": 18420,
+      "j_n": 20000
+    }
+  ],
+  "timing": [
+    {
+      "panel": "sim_human__assign=KI__sim=all",
+      "tool": "igblast",
+      "species": "human",
+      "wall_s": 41.2,
+      "n_sequences": 20000,
+      "seq_per_s": 485.4
+    },
+    {
+      "panel": "sim_human__assign=KI__sim=all",
+      "tool": "igformer",
+      "species": "human",
+      "wall_s": 6.8,
+      "n_sequences": 20000,
+      "seq_per_s": 2941.2
+    }
+  ],
+  "span_gallery": [],
+  "call_miss": []
+}

@@ -7,3 +7,5 @@ docs/site/
 .DS_Store
 runs/
 deps/
+web/node_modules/
+web/dist/

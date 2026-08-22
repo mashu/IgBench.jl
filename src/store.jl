@@ -1,6 +1,6 @@
 # store.jl — Dashboard-ready run artifacts (JSON / JSONL / AIRR).
 
-const SCHEMA_VERSION = 12
+const SCHEMA_VERSION = 13
 
 """Persistence backend for a single suite run."""
 abstract type AbstractRunStore end
@@ -117,6 +117,12 @@ function write_call_miss!(s::DirectoryRunStore, obj)
     write_json(joinpath(s.root, "call_miss.json"), obj)
 end
 
+"""Compact viewer payload (metrics, timing, histogram stats — no sequences / MSA)."""
+function write_report_json!(s::DirectoryRunStore, obj)
+    ensure_store!(s)
+    write_json(joinpath(s.root, "report.json"), obj)
+end
+
 function write_summary!(s::DirectoryRunStore, text::AbstractString)
     ensure_store!(s)
     open(joinpath(s.root, "summary.md"), "w") do io
@@ -135,4 +141,5 @@ write_metrics_bundle!(::NullRunStore, _, _) = nothing
 write_timing!(::NullRunStore, _) = nothing
 write_span_gallery!(::NullRunStore, _) = nothing
 write_call_miss!(::NullRunStore, _) = nothing
+write_report_json!(::NullRunStore, _) = nothing
 write_summary!(::NullRunStore, _) = nothing

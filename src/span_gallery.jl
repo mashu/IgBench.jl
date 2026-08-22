@@ -549,7 +549,7 @@ function span_gallery_cell(preds::AbstractDict{<:AbstractString,<:AbstractVector
             share_of[i] = "unique"
         end
     end
-    chosen = sample_unique_shared(unique_ix, shared_ix, n_sample, rng)
+    chosen = n_sample > 0 ? sample_unique_shared(unique_ix, shared_ix, n_sample, rng) : Int[]
     samples = Dict{String,Any}[]
     for i in chosen
         peers = Tuple{String,CallRecord}[]
@@ -617,28 +617,30 @@ function span_gallery(preds::AbstractDict{<:AbstractString,<:AbstractVector{Call
     cells
 end
 
-"""One cell per locus × start/stop with every tool's rates, closer matrix, and MSA samples."""
+"""One cell per locus × start/stop with every tool's rates, closer matrix, and optional MSA samples."""
 function span_gallery(preds::AbstractDict{<:AbstractString,<:AbstractVector{CallRecord}},
                       gold::AbstractVector{CallRecord},
                       gp::GermlinePaths,
                       panel::AbstractString;
                       n_sample::Integer = SPAN_SAMPLE_N,
                       rng::AbstractRNG = Random.default_rng(),
-                      tool_order = sort!(collect(String.(keys(preds)))))
-    idx = germline_sequence_index(gp)
+                      tool_order = sort!(collect(String.(keys(preds)))),
+                      store_samples::Bool = n_sample > 0)
+    idx = store_samples ? germline_sequence_index(gp) : Dict{String,String}()
     names = String[String(t) for t in tool_order if haskey(preds, t)]
     cells = Dict{String,Any}[]
     for locus in (Val(:v), Val(:d), Val(:j))
         for kind in (Val(:start), Val(:stop))
             push!(cells, span_gallery_joint_cell(preds, gold, idx, panel, names, locus, kind;
-                                                 n_sample, rng))
+                                                 n_sample, rng, store_samples))
         end
     end
     cells
 end
 
 function span_gallery_joint_cell(preds, gold, idx, panel, names, locus, kind;
-                                 n_sample::Integer, rng::AbstractRNG)
+                                 n_sample::Integer, rng::AbstractRNG,
+                                 store_samples::Bool = true)
     nt = length(names)
     n = 0
     dstart = Dict{String,Vector{Int}}(t => Int[] for t in names)
@@ -701,7 +703,8 @@ function span_gallery_joint_cell(preds, gold, idx, panel, names, locus, kind;
                                              names[a], names[b],
                                              n_win_exact[a, b], n_win_closer[a, b],
                                              locus, kind, n_sample, rng;
-                                             store_samples = contrast_sample_ok(nwin, n, rank)))
+                                             store_samples = store_samples &&
+                                                             contrast_sample_ok(nwin, n, rank)))
     end
     win_n = [a == b ? 0 : length(win_ix[a, b]) for a in 1:nt, b in 1:nt]
     closer = Dict{String,Any}(
