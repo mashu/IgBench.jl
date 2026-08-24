@@ -1,6 +1,5 @@
-# report_html.jl — report.html + report.json for full reports.
-# HTML inlines the compact payload (metrics, timing, histogram stats). Sequences
-# and MSAs are not embedded; per-read data lives in gzipped AIRR.
+# report_html.jl — compact scores page + report.json for full reports.
+# HTML inlines metrics/timing only. Per-read analysis is the WASM viewer.
 
 const REPORT_TEMPLATE_PATH = joinpath(@__DIR__, "assets", "report.html")
 include_dependency(REPORT_TEMPLATE_PATH)

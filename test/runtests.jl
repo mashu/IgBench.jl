@@ -3,6 +3,7 @@ using IgBench
 using JSON
 import IgSim
 using Random
+using Sockets
 
 const FIX = joinpath(@__DIR__, "fixtures")
 const VFA = joinpath(FIX, "V.fasta")
@@ -62,6 +63,39 @@ end
     @test back[1].v_call == "V1*01"
     @test back[1].v_span == Span(1, 2)
     @test back[2].d_call == ""
+end
+
+@testset "joined calls tsv" begin
+    gold = [
+        CallRecord("s1", "ACGT", "Vg", "Dg", "Jg", Span(1, 2), Span(3, 3), Span(4, 4)),
+        CallRecord("s2", "TTTT", "V2", "", "J2", Span(1, 2), EMPTY_SPAN, Span(3, 4)),
+    ]
+    igb = [
+        CallRecord("s1", "ACGT", "Vi", "Di", "Ji", Span(1, 2), Span(3, 3), Span(4, 4)),
+        CallRecord("s2", "TTTT", "V2", "Dx", "J2", Span(1, 2), Span(2, 2), Span(3, 4)),
+    ]
+    sw = [
+        CallRecord("s1", "ACGT", "Vs", "", "Js", Span(1, 2), EMPTY_SPAN, Span(4, 4)),
+        CallRecord("s2", "TTTT", "V2", "Ds", "J2", Span(1, 2), Span(2, 2), Span(3, 4)),
+    ]
+    path = joinpath(tempdir(), "igbench_joined.tsv")
+    named = ["igblast-aux" => igb, "swig-aer-robust-sensitive-d" => sw]
+    write_joined_calls(path, gold, named; panel = "IgM")
+    lines = readlines(path)
+    @test length(lines) == 3
+    hdr = split(lines[1], '\t')
+    @test hdr[1:3] == ["panel", "sequence_id", "sequence"]
+    @test "sim_d_call" in hdr
+    @test "igblast-aux_d_call" in hdr
+    @test "swig-aer-robust-sensitive-d_d_sequence_start" in hdr
+    r1 = split(lines[2], '\t')
+    col = Dict(h => i for (i, h) in enumerate(hdr))
+    @test r1[col["panel"]] == "IgM"
+    @test r1[col["sim_d_call"]] == "Dg"
+    @test r1[col["igblast-aux_d_call"]] == "Di"
+    @test r1[col["swig-aer-robust-sensitive-d_d_call"]] == ""
+    @test r1[col["swig-aer-robust-sensitive-d_d_sequence_start"]] == ""
+    @test r1[col["igblast-aux_d_sequence_end"]] == "3"
 end
 
 @testset "AlleleAccuracy + span metrics" begin
@@ -215,27 +249,29 @@ end
     @test any(r -> r["metric"] == "span_exact", result.metrics)
     @test isfile(joinpath(outdir, "metrics.jsonl"))
     @test isfile(joinpath(outdir, "metrics.json"))
+    @test isfile(joinpath(outdir, "metrics.tsv"))
+    @test isfile(joinpath(outdir, "timing.tsv"))
+    tsv_hdr = split(first(eachline(joinpath(outdir, "metrics.tsv"))), '\t')
+    @test tsv_hdr[1:4] == ["panel", "pred", "ref", "metric"]
+    @test occursin("perfect", read(joinpath(outdir, "metrics.tsv"), String))
     @test isfile(joinpath(outdir, "summary.md"))
     @test isfile(joinpath(outdir, "report.html"))
     @test isfile(joinpath(outdir, "report.json"))
     @test isfile(joinpath(outdir, "manifest.json"))
-    @test isfile(joinpath(outdir, "span_gallery.json"))
-    @test isfile(joinpath(outdir, "call_miss.json"))
+    @test !isfile(joinpath(outdir, "span_gallery.json"))
+    @test !isfile(joinpath(outdir, "call_miss.json"))
     html = read(joinpath(outdir, "report.html"), String)
-    gallery_json = read(joinpath(outdir, "span_gallery.json"), String)
-    miss_json = JSON.parsefile(joinpath(outdir, "call_miss.json"))
     report_json = JSON.parsefile(joinpath(outdir, "report.json"))
+    @test !haskey(report_json, "span_gallery")
+    @test !haskey(report_json, "call_miss")
     @test !occursin("\"gold_gl_seq\"", html)
-    @test !occursin("\"gold_gl_seq\"", gallery_json)
-    @test !occursin("\"msa\":", gallery_json)
     @test report_json["schema_version"] == IgBench.SCHEMA_VERSION
-    @test isempty(miss_json[1]["d_reads"])
-    @test isempty(miss_json[1]["v_reads"])
     @test occursin("smoke", html)
     @test occursin("window.IGBENCH", html)
-    @test occursin("id=\"sim-download\"", html)
-    @test occursin("Download sim FASTA", html)
-    @test occursin("panel-tools[hidden]", html)
+    @test occursin("WASM viewer", html)
+    @test occursin("IgBench.serve", html)
+    @test !occursin("fillMsa", html)
+    @test !occursin("gold_gl_seq", html)
     sim_fa = joinpath(outdir, "simulations", "toy__assign_fix__sim_all.fasta")
     sim_airr = joinpath(outdir, "simulations", "toy__assign_fix__sim_all.airr.tsv.gz")
     @test isfile(sim_fa)
@@ -243,61 +279,9 @@ end
     @test occursin(">" * data.ids[1], read(sim_fa, String))
     panels_json = JSON.parsefile(joinpath(outdir, "panels.json"))
     @test panels_json[data.id]["sim_fasta"] == "simulations/toy__assign_fix__sim_all.fasta"
-    @test occursin("span_gallery", html)
-    @test occursin("Span disagreement vs gold", html)
-    @test occursin("Missing and extra allele calls vs gold", html)
-    @test occursin("Missed spans vs gold", html)
-    @test occursin("id=\"miss-call-chart\"", html)
-    @test occursin("id=\"miss-call-extra-plot\"", html)
-    @test occursin("gold (no call)", html)
-    @test occursin("Click a missed bar", html)
-    @test occursin("gold segment length", html)
-    @test occursin("download FASTA", html)
-    @test occursin("drag / Shift-click a range", html)
-    @test occursin("click a bar, or drag / Shift-click", html)
-    @test occursin("fewest-miss", html)
-    @test occursin("unique vs", html)
-    @test occursin("id=\"miss-call-len-legend\"", html)
-    @test occursin("unique=1", html)
-    @test occursin("gold_d_nt", html)
-    @test occursin("id=\"miss-span-chart\"", html)
-    @test occursin("outside this row", html)
-    @test occursin("fillMsa", html)
-    @test occursin("closer to gold", html)
-    @test occursin("id=\"span-locus\"", html)
-    @test occursin("id=\"span-kind\"", html)
-    @test occursin("id=\"span-heat\"", html)
-    @test occursin("data-kind=\"start\"", html)
-    @test occursin("data-kind=\"stop\"", html)
-    @test !occursin("data-kind=\"iou\"", html)
-    @test !occursin("id=\"span-cat\"", html)
-    @test !occursin("id=\"span-plot\"", html)
-    @test occursin("exact vs gold", html)
-    @test !occursin("id=\"span-tool\"", html)
-    @test occursin("correct vs gold on this edge", html)
-    @test occursin("all scored", html)
-    @test occursin("is closer than", html)
-    @test occursin("closer to gold than", html)
-    @test occursin("closerHeatTipRows", html)
-    @test occursin("neither exact vs gold", html)
-    @test occursin("same distance to gold", html)
-    @test !occursin("row exact, column off", html)
-    @test !occursin("both off, row closer", html)
-    @test !occursin("tie (same |Δ|)", html)
-    @test occursin("click a bar to filter MSA", html)
-    @test occursin("id=\"span-offset-note\"", html)
-    @test occursin("id=\"span-fasta-btn\"", html)
-    @test occursin("Download FASTA", html)
-    @test occursin("exportOffsetFasta", html)
-    @test occursin("loser_reads", html)
-    @test occursin("Alignments are not stored in this file", html)
-    @test occursin("computed from AIRR", html)
-    @test occursin("winner_delta=", html)
-    @test occursin("is not in this pair", html)
-    @test occursin("span-exact-summary", html)
-    @test occursin("offset from gold", html)
-    @test occursin("reads off vs gold", html)
-    @test !occursin("offsetDensitySvg", html)
+    gfa = joinpath(outdir, panels_json[data.id]["germline_fasta"])
+    @test isfile(gfa)
+    @test occursin(">IGHV1-1*01", read(gfa, String))
     @test !occursin("__IGBENCH_DATA__", html)
     @test !isempty(result.timing)
     @test haskey(result.timing[1], "wall_s")
@@ -333,6 +317,7 @@ end
     run_suite(suite; mode = DiagnosticMode(max_sequences = 4),
               store = DirectoryRunStore(diagdir))
     @test isfile(joinpath(diagdir, "metrics.json"))
+    @test isfile(joinpath(diagdir, "metrics.tsv"))
     @test !isfile(joinpath(diagdir, "report.html"))
     @test !isfile(joinpath(diagdir, "summary.md"))
 end
@@ -381,8 +366,8 @@ end
     @test parsed["schema_version"] == 2
     @test parsed["metrics"][1]["v"] == 0.875
     @test parsed["tools"] == ["perfect", "other"]
-    @test occursin("id=\"sim-download\"", html)
-    @test occursin("function panelLabel", html)
+    @test occursin("WASM viewer", html)
+    @test occursin("id=\"metrics\"", html)
 
     payload["suite"] = "</script><script>alert(1)</script>"
     html_bad = IgBench.html_report(payload)
@@ -390,6 +375,36 @@ end
     @test count("</script>", html_bad) == 2
     parsed_bad = JSON.parse(extract_igbench_json(html_bad))
     @test parsed_bad["suite"] == "</script><script>alert(1)</script>"
+end
+
+function http_exchange(port::Integer, request::AbstractString)
+    sock = Sockets.connect(ip"127.0.0.1", Int(port))
+    write(sock, request)
+    buf = read(sock)
+    close(sock)
+    String(buf)
+end
+
+@testset "serve" begin
+    root = mktempdir()
+    @test IgBench.safe_fs_path(root, "/report.json") == joinpath(root, "report.json")
+    @test IgBench.safe_fs_path(root, "/../etc/passwd") === nothing
+    @test IgBench.safe_fs_path(root, "/%2e%2e/etc/passwd") === nothing
+    @test IgBench.url_decode("%2e%2e") == ".."
+    write(joinpath(root, "report.json"), "{\"suite\":\"served\"}")
+    write(joinpath(root, "report.html"), "<html>stub</html>")
+    srv = serve(root; host="127.0.0.1", port=0, wait=false)
+    _, p = Sockets.getsockname(srv)
+    port = Int(p)
+    body = http_exchange(port, "GET /report.json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    @test occursin("Access-Control-Allow-Origin: *", body)
+    @test occursin("{\"suite\":\"served\"}", body)
+    @test occursin("application/json", body)
+    index = http_exchange(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    @test occursin("stub", index)
+    denied = http_exchange(port, "GET /../etc/passwd HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    @test occursin("403", denied)
+    close(srv)
 end
 
 @testset "AIRR gold validator" begin
@@ -409,6 +424,30 @@ end
     src = AirrSource(; id = "stale", db_label = "fix", path = airr_path,
                      germline = gp, species = "sp")
     @test_throws ErrorException load_panel(AirrPanel(src))
+    seq_only = AirrSource(; id = "real", db_label = "fix", path = airr_path,
+                          germline = gp, species = "sp", label = "Real",
+                          use_gold = false, max_rows = 1)
+    data = load_panel(AirrPanel(seq_only))
+    @test isnothing(data.gold)
+    @test data.meta["has_gold"] == false
+    @test data.meta["label"] == "Real"
+    @test data.ids == ["s1"]
+    @test !isempty(data.sequences[1])
+    echo = CallableAnnotator("echo") do seqs, ids, germline
+        CallRecord[CallRecord(ids[i], seqs[i], "Va", "", "Ja") for i in eachindex(ids)]
+    end
+    other = CallableAnnotator("other") do seqs, ids, germline
+        CallRecord[CallRecord(ids[i], seqs[i], "Vb", "", "Jb") for i in eachindex(ids)]
+    end
+    suite = suite_from_manifest(DatasetManifest("real"; sim = SimSource[],
+                                                airr = [seq_only]),
+                                [echo, other]; timing = TimingSpec(repeats = 0))
+    result = run_suite(suite; mode = FullReportMode(), store = nothing)
+    @test !any(r -> String(r["ref"]) in (":gold", ":sim", "sim"), result.metrics)
+    @test any(r -> r["metric"] == "allele" && r["pred"] == "echo" && r["ref"] == "other",
+              result.metrics)
+    @test any(r -> r["metric"] == "allele" && r["pred"] == "other" && r["ref"] == "echo",
+              result.metrics)
 end
 
 @testset "SwiftIGAnnotator missing binary" begin
@@ -564,7 +603,7 @@ end
     @test samp["delta_start"] == 1
     rows = samp["msa"]["rows"]
     ids = [r["id"] for r in rows]
-    @test ids == ["query", "germline", "gold", "igblast", "swig"]
+    @test ids == ["query", "germline", "sim", "igblast", "swig"]
     w = samp["msa"]["width"]
     @test all(r -> ncodeunits(r["seq"]) == w, rows)
     @test replace(rows[1]["seq"], "-" => "") == vseq
@@ -646,7 +685,7 @@ end
     @test swig_better["offsets"]["igblast"]["start"]["zeros"] == 0
     @test swig_better["offsets"]["igblast"]["start"]["n"] == 1
     jids = [r["id"] for r in swig_better["samples"][1]["msa"]["rows"]]
-    @test jids == ["query", "germline", "gold", "igblast", "swig"]
+    @test jids == ["query", "germline", "sim", "igblast", "swig"]
 
     stop_cell = only(filter(c -> c["locus"] == "v" && c["kind"] == "stop", joint))
     igb_better = only(filter(c -> c["winner"] == "igblast" && c["loser"] == "swig",

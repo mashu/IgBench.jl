@@ -42,10 +42,14 @@ struct BenchResult
     store_path::String
 end
 
+function is_sim_ref(ref_tool::AbstractString)
+    ref_tool == ":sim" || ref_tool == ":gold" || ref_tool == "sim"
+end
+
 function resolve_reference(ref_tool::AbstractString, panel::PanelData,
                            preds::Dict{String,Vector{CallRecord}})
-    if ref_tool == ":gold"
-        isnothing(panel.gold) && error("panel $(panel.id) has no gold")
+    if is_sim_ref(ref_tool)
+        isnothing(panel.gold) && error("panel $(panel.id) has no sim")
         return panel.gold
     else
         haskey(preds, ref_tool) || error("unknown ref tool '$ref_tool'")
@@ -87,6 +91,7 @@ Pass `store = nothing` / [`NullRunStore`](@ref) to skip disk writes.
 Pass `cache = PanelCache(dir)` to freeze panel sequences across diagnostic steps.
 
 Each tool is annotated **once** per panel; that pass is timed and scored.
+IgBLAST wall time is NCBI `igblastn` only (`makeblastdb` is not included).
 Pass `reuse_predictions=true` with a [`DirectoryRunStore`](@ref) to load
 existing `predictions/<panel>__<tool>.airr.tsv.gz` instead of re-annotating.
 """
@@ -105,11 +110,7 @@ function run_suite(suite::BenchSuite;
     metric_rows = Dict{String,Any}[]
     nested = Dict{String,Any}()
     timing_rows = Dict{String,Any}[]
-    gallery_rows = Dict{String,Any}[]
-    miss_rows = Dict{String,Any}[]
-
     tspec = merge_timing(mode, suite.timing)
-    want_gallery = include_span_gallery(mode)
     prior_timing = stored_timing_map(store_obj)
 
     for panel_spec in suite.panels
@@ -119,6 +120,7 @@ function run_suite(suite::BenchSuite;
         lab = panel_report_label(panel)
         !isempty(lab) && (meta["label"] = lab)
         merge!(meta, write_simulation!(store_obj, data.id, rows_for_cache(data)))
+        merge!(meta, write_germline!(store_obj, data.id, data.germline))
         panels_meta[data.id] = meta
 
         preds = Dict{String,Vector{CallRecord}}()
@@ -155,13 +157,13 @@ function run_suite(suite::BenchSuite;
         nested[data.id] = Dict{String,Any}()
         for cmp in suite.compares
             tools_needed = String[]
-            cmp.pred_tool == ":gold" || push!(tools_needed, cmp.pred_tool)
-            cmp.ref_tool == ":gold" || push!(tools_needed, cmp.ref_tool)
+            is_sim_ref(cmp.pred_tool) || push!(tools_needed, cmp.pred_tool)
+            is_sim_ref(cmp.ref_tool) || push!(tools_needed, cmp.ref_tool)
             all(t -> haskey(preds, t), tools_needed) || continue
-            if cmp.ref_tool == ":gold" && isnothing(data.gold)
+            if is_sim_ref(cmp.ref_tool) && isnothing(data.gold)
                 continue
             end
-            if cmp.pred_tool == ":gold"
+            if is_sim_ref(cmp.pred_tool)
                 continue
             end
 
@@ -184,18 +186,6 @@ function run_suite(suite::BenchSuite;
                 nested[data.id][key][metric_name(m)] = metric_dict(mv)
             end
         end
-        if want_gallery && !isnothing(data.gold) && !isempty(preds)
-            rng = MersenneTwister(hash(data.id))
-            tool_order = [tool_name(t) for t in suite.tools]
-            append!(gallery_rows, span_gallery(preds, data.gold, data.germline, data.id;
-                                               rng, tool_order, n_sample = 0,
-                                               store_samples = false))
-            for t in tool_order
-                haskey(preds, t) || continue
-                push!(miss_rows, call_miss_hists(preds[t], data.gold, data.id, t;
-                                                 include_reads = false))
-            end
-        end
     end
 
     payload = Dict{String,Any}(
@@ -208,8 +198,6 @@ function run_suite(suite::BenchSuite;
         "panels" => panels_meta,
         "metrics" => metric_rows,
         "timing" => timing_rows,
-        "span_gallery" => gallery_rows,
-        "call_miss" => miss_rows,
     )
     write_manifest!(store_obj, Dict{String,Any}(
         "schema_version" => payload["schema_version"],
@@ -222,8 +210,6 @@ function run_suite(suite::BenchSuite;
     write_panels_meta!(store_obj, panels_meta)
     write_metrics_bundle!(store_obj, metric_rows, nested)
     write_timing!(store_obj, timing_rows)
-    want_gallery && write_span_gallery!(store_obj, gallery_rows)
-    !isempty(miss_rows) && write_call_miss!(store_obj, miss_rows)
     write_report_if_full(mode, store_obj, payload)
 
     BenchResult(suite.name, mode_name(mode),

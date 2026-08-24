@@ -33,6 +33,10 @@ Run `annotate` once and record wall-clock seconds.
 This is the scored pass: callers must use the returned records for metrics.
 `spec.repeats <= 0` still annotates but returns `seq_per_s = NaN` (untimed).
 `spec.warmup` is ignored (kept on the struct for API stability).
+
+[`IgBLASTAnnotator`](@ref) overrides this: `makeblastdb` runs in
+`IgBLAST.prepare` before the clock starts; the recorded window is NCBI
+`igblastn` via `run(command(ig, query, output))`.
 """
 function annotate_timed(tool::AbstractAnnotator, sequences, ids,
                         germline::GermlinePaths, spec::TimingSpec; kwargs...)

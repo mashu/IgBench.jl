@@ -138,3 +138,75 @@ function write_airr_calls(path::AbstractString, rows::AbstractVector{CallRecord}
     end
     path
 end
+
+const JOINED_CALL_FIELDS = (
+    "v_call", "d_call", "j_call",
+    "v_sequence_start", "v_sequence_end",
+    "d_sequence_start", "d_sequence_end",
+    "j_sequence_start", "j_sequence_end",
+)
+
+function source_call_values(r::CallRecord)
+    (r.v_call, r.d_call, r.j_call,
+     span_start_str(r.v_span), span_stop_str(r.v_span),
+     span_start_str(r.d_span), span_stop_str(r.d_span),
+     span_start_str(r.j_span), span_stop_str(r.j_span))
+end
+
+function joined_call_headers(sources::AbstractVector{<:AbstractString})
+    cols = String["panel", "sequence_id", "sequence"]
+    for src in sources
+        for f in JOINED_CALL_FIELDS
+            push!(cols, src * "_" * f)
+        end
+    end
+    cols
+end
+
+"""
+    write_joined_calls(path, gold, named_preds; panel="")
+    write_joined_calls(path, parts)
+
+One row per gold read. Columns: `panel`, `sequence_id`, `sequence`, then
+`sim_*` calls/spans, then one `<tool>_*` block per prediction (calls +
+`sequence_start`/`end` for V/D/J). `.gz` if `path` ends with `.gz`.
+
+`named_preds` is an ordered vector of `tool_name => rows`. `parts` is a
+vector of `(panel, gold, named_preds)` tuples (same tool order on every panel).
+"""
+function write_joined_calls(path::AbstractString,
+                            gold::AbstractVector{CallRecord},
+                            named_preds::AbstractVector{<:Pair};
+                            panel::AbstractString = "")
+    write_joined_calls(path, [(String(panel), gold, named_preds)])
+end
+
+function write_joined_calls(path::AbstractString, parts::AbstractVector)
+    isempty(parts) && error("write_joined_calls needs at least one panel")
+    _, _, first_preds = first(parts)
+    tools = String[String(p.first) for p in first_preds]
+    sources = vcat("sim", tools)
+    open_airr_write(path) do io
+        println(io, join(joined_call_headers(sources), '\t'))
+        for part in parts
+            panel, gold, named_preds = part
+            these = String[String(p.first) for p in named_preds]
+            these == tools ||
+                error("write_joined_calls: tool names must match across panels")
+            indexes = [Dict{String,CallRecord}(r.sequence_id => r for r in p.second)
+                       for p in named_preds]
+            for g in gold
+                row = String[String(panel), g.sequence_id, g.sequence]
+                append!(row, source_call_values(g))
+                for i in eachindex(tools)
+                    idx = indexes[i]
+                    haskey(idx, g.sequence_id) ||
+                        error("tool $(tools[i]) missing sequence_id $(g.sequence_id)")
+                    append!(row, source_call_values(idx[g.sequence_id]))
+                end
+                println(io, join(row, '\t'))
+            end
+        end
+    end
+    path
+end

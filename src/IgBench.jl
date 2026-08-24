@@ -13,6 +13,7 @@ using Statistics
 using Dates
 using JSON
 using CodecZlib
+using Sockets
 using IgSim
 
 include("types.jl")
@@ -33,6 +34,7 @@ include("drop_d.jl")
 include("store.jl")
 include("report.jl")
 include("report_html.jl")
+include("serve.jl")
 include("suite.jl")
 include("defaults.jl")
 
@@ -54,12 +56,13 @@ export
     predictions_path, write_span_gallery!, write_call_miss!,
     CompareSpec, BenchSuite, BenchResult, run_suite,
     default_compares, suite_from_manifest,
-    read_airr_calls, write_airr_calls, write_fasta_calls,
+    read_airr_calls, write_airr_calls, write_fasta_calls, write_joined_calls,
     parse_allele_calls, normalize_allele, allele_gene, call_field_empty,
     primary_allele_call, allele_score,
     span_iou, span_exact, span_start, span_stop,
     SPAN_SAMPLE_N, semiglobal_align, overlap_align, query_germline_msa,
     span_gallery, span_gallery_cell,
-    germline_allele_names, validate_gold_calls!
+    germline_allele_names, validate_gold_calls!,
+    serve
 
 end # module

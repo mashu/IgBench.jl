@@ -61,7 +61,7 @@ function call_miss_hists(pred::AbstractVector{CallRecord}, gold::AbstractVector{
     Dict{String,Any}(
         "panel" => String(panel),
         "pred" => String(tool),
-        "ref" => ":gold",
+        "ref" => "sim",
         "v_miss" => nv,
         "d_miss" => nd,
         "j_miss" => nj,

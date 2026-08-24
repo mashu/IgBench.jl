@@ -5,11 +5,17 @@ Annotate with NCBI IgBLAST via IgBLAST.jl.
 
 Requires IgBLAST.jl in the environment (weak dependency). Constructing without
 IgBLAST loaded raises an error.
+
+The extension calls `IgBLAST.prepare` so `makeblastdb` runs once per annotate,
+outside the timed window. [`annotate_timed`](@ref) records NCBI `igblastn` only
+(`run(command(ig, query, output))`).
 """
-struct IgBLASTAnnotator{R} <: AbstractAnnotator
+struct IgBLASTAnnotator{P <: AbstractDict} <: AbstractAnnotator
     name::String
-    runner::R
     organism_param::String
+    num_threads::Int
+    additional_params::P
+    aux::String
 end
 
 tool_name(a::IgBLASTAnnotator) = a.name
@@ -40,4 +46,4 @@ function IgBLASTAnnotator(; kwargs...)
     Base.invokelatest(igblast_annotator_impl; kwargs...)
 end
 
-# `annotate(::IgBLASTAnnotator, ...)` is provided by IgBenchIgBLASTExt only.
+# `annotate` / `annotate_timed` for IgBLASTAnnotator are provided by IgBenchIgBLASTExt.

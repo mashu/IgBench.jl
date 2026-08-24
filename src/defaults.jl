@@ -1,7 +1,8 @@
 # defaults.jl — Expand DatasetManifest into panels + default CompareSpecs.
 
 """
-Build default compares: each tool vs `:gold`, and tool↔tool pairs.
+Build default compares: each tool vs sim, and both directions of every
+tool↔tool pair (allele score is not symmetric).
 """
 function default_compares(tools;
                           vs_gold::Bool = true,
@@ -11,12 +12,13 @@ function default_compares(tools;
     metrics = default_metrics()
     agree = agreement_metrics()
     for n in names
-        vs_gold && push!(comps, CompareSpec(n, ":gold", metrics))
+        vs_gold && push!(comps, CompareSpec(n, "sim", metrics))
     end
     if pairs
         for i in 1:length(names)
             for j in i+1:length(names)
                 push!(comps, CompareSpec(names[i], names[j], agree))
+                push!(comps, CompareSpec(names[j], names[i], agree))
             end
         end
     end

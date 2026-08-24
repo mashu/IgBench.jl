@@ -54,4 +54,19 @@ the gold FASTA. A TSV annotated with a different database errors on load.
 | Mode | Use |
 |------|-----|
 | [`DiagnosticMode`](@ref) | Mid-training: small N, untimed by default, predictions off |
-| [`FullReportMode`](@ref) | End report / CI: full N, one timed annotate pass, predictions + compact `report.json` / `report.html` (no embedded MSA) |
+| [`FullReportMode`](@ref) | End report / CI: full N, timed annotate, AIRR predictions + compact `report.json` / `report.html`. Interactive analysis is the [WASM viewer](https://mashu.github.io/IgBench.jl/dev/viewer/). |
+
+## Viewer
+
+The website **does not run the benchmark**. Julia writes the run; the viewer
+reads it. Hosted at
+[mashu.github.io/IgBench.jl/dev/viewer/](https://mashu.github.io/IgBench.jl/dev/viewer/).
+
+```julia
+IgBench.serve("runs/full/demo")
+```
+
+Then open the viewer with `?run=http://127.0.0.1:8765/`, or `cd web && npm run dev`
+and use **Open run folder**.
+
+Headline allele/span metrics stay in `metrics.jsonl` so IgFormer/CI do not need a browser.

@@ -175,34 +175,43 @@ function AirrPanel(source::AirrSource; n::Union{Nothing,Integer} = nothing)
     AirrPanel(airr_panel_id(source), source, isnothing(n) ? source.max_rows : Int(n))
 end
 
+function sequence_only(r::CallRecord)
+    CallRecord(r.sequence_id, r.sequence, "", "", "")
+end
+
 function load_panel(p::AirrPanel)
     src = p.source
-    rows = read_airr_calls(src.path; max_rows = nothing, skip_nonproductive = false)
-    names = germline_allele_names(src.gold_germline)
-    validate_gold_calls!(rows, names, p.id)
-    if !isnothing(p.n) && length(rows) > p.n
-        rows = rows[1:p.n]
+    rows = read_airr_calls(src.path; max_rows = p.n, skip_nonproductive = false)
+    gold = nothing
+    if src.use_gold
+        names = germline_allele_names(src.gold_germline)
+        validate_gold_calls!(rows, names, p.id)
+        gold = rows
+    else
+        rows = CallRecord[sequence_only(r) for r in rows]
     end
     ids = String[r.sequence_id for r in rows]
     seqs = String[r.sequence for r in rows]
     gp = src.germline
     gold_gp = src.gold_germline
-    PanelData(p.id, src.species, gp, seqs, ids, rows,
-              Dict{String,Any}(
-                  "kind" => "airr",
-                  "db_label" => src.db_label,
-                  "assign_v" => gp.v,
-                  "assign_d" => gp.d,
-                  "assign_j" => gp.j,
-                  "gold_v" => gold_gp.v,
-                  "gold_d" => gold_gp.d,
-                  "gold_j" => gold_gp.j,
-                  "species" => src.species,
-                  "organism_param" => src.organism_param,
-                  "n" => length(seqs),
-                  "path" => src.path,
-                  "source_id" => src.id,
-              ))
+    meta = Dict{String,Any}(
+        "kind" => "airr",
+        "db_label" => src.db_label,
+        "assign_v" => gp.v,
+        "assign_d" => gp.d,
+        "assign_j" => gp.j,
+        "gold_v" => gold_gp.v,
+        "gold_d" => gold_gp.d,
+        "gold_j" => gold_gp.j,
+        "species" => src.species,
+        "organism_param" => src.organism_param,
+        "n" => length(seqs),
+        "path" => src.path,
+        "source_id" => src.id,
+        "has_gold" => src.use_gold,
+    )
+    !isempty(src.label) && (meta["label"] = src.label)
+    PanelData(p.id, src.species, gp, seqs, ids, gold, meta)
 end
 
 """Cap requested panel size for the run mode."""
@@ -228,6 +237,7 @@ panel_species(p::AirrPanel) = p.source.species
 """Short report name; empty means use the panel id."""
 panel_report_label(::AbstractPanel) = ""
 panel_report_label(p::SimGoldPanel) = p.source.label
+panel_report_label(p::AirrPanel) = p.source.label
 
 """
 Disk cache of frozen panel sequences + labels (AIRR TSV.gz + meta JSON).

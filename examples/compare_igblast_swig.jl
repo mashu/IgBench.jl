@@ -1,28 +1,33 @@
-# Compare IgBLAST vs swig-cli RIAT-MP, AER, and AER+igblast_balanced
-# on IgSim gold panels (IgM and IgG SHM priors).
+# Compare IgBLAST vs swig-cli on IgSim gold panels (IgM and IgG SHM priors).
 #
-# Annotated grid: IgBLAST + aux, swig-cli v0.37.2 with prepare-reference.
-# All tools are timed and scored on the same reads (allele + spans).
+# Annotated grid: IgBLAST + aux, swig-cli with prepare-reference. All tools
+# are timed and scored on the same reads (allele + spans). After the run a
+# gzipped TSV joins sim gold, IgBLAST, and every SWIG method (calls + spans).
 #
 # IgSim is GitHub `main` (https://github.com/mashu/IgSim.jl). This script
 # overrides `indel_rate` (default 0.3% of reads) and SHM isotype
 # (`shm_igm` / `shm_igg`). No constant-region sequence is simulated.
 #
 # Tools (each is annotated once and timed):
-#   igblast-aux                 IgBLAST + J/CDR3 aux
-#   swig-riat-prep              v0.37.2 --assigner riat_mp --prepared-reference
-#   swig-aer-prep               v0.37.2 --assigner aer --prepared-reference
-#   swig-aer-igblast-balanced   same AER path plus --calling-profile igblast_balanced
+#   igblast-aux                       IgBLAST + J/CDR3 aux
+#   swig-riat-prep                    --assigner riat_mp --prepared-reference
+#   swig-aer-prep                     --assigner aer --prepared-reference
+#   swig-aer-igblast-balanced         AER + --calling-profile igblast_balanced
+#   swig-aer-robust-r-optimized       AER-R + --calling-profile r_optimized
+#   swig-aer-robust-sensitive-d       AER-R + --calling-profile sensitive_d
 #
 #   export IGBENCH_V=... IGBENCH_D=... IGBENCH_J=... IGBENCH_AUX=...
 #   export IGBENCH_N=20000 IGBENCH_THREADS=8
 #   export IGBENCH_INDEL_P=0.003
 #   export IGBENCH_ISOTYPES=igm,igg
+#   export SWIG_VERSION=0.38.3
 #   julia --project=. examples/compare_igblast_swig.jl
 
 using IgBench
 using IgSim
 using Downloads
+
+IgBench.load_igblast_extension!()
 
 const DEFAULT_V = "/home/mateusz/Mac-IgBLAST/data/Macaca_mulatta_V.fasta"
 const DEFAULT_D = "/home/mateusz/Mac-IgBLAST/data/Macaca_mulatta_D.fasta"
@@ -30,14 +35,15 @@ const DEFAULT_J = "/home/mateusz/Mac-IgBLAST/data/Macaca_mulatta_J.fasta"
 const DEFAULT_AUX = "/home/mateusz/Mac-IgBLAST/data/rhesus_monkey_gl.aux"
 
 const ROOT = dirname(@__DIR__)
-const SWIG_VERSION = get(ENV, "SWIG_NEW", "0.37.2")
+const SWIG_VERSION = lstrip(get(ENV, "SWIG_VERSION", get(ENV, "SWIG_NEW", "0.38.3")), 'v')
 const N = parse(Int, get(ENV, "IGBENCH_N", "20000"))
 const THREADS = parse(Int, get(ENV, "IGBENCH_THREADS", "8"))
 const INDEL_P = parse(Float64, get(ENV, "IGBENCH_INDEL_P", "0.003"))
 const ORGANISM = get(ENV, "IGBENCH_ORGANISM", "rhesus_monkey")
 const SPECIES = get(ENV, "IGBENCH_SPECIES", "rhesus")
 const AUX = get(ENV, "IGBENCH_AUX", DEFAULT_AUX)
-const OUT = get(ENV, "IGBENCH_OUT", joinpath(ROOT, "runs", "full", "igblast_swig"))
+const OUT = get(ENV, "IGBENCH_OUT",
+                joinpath(ROOT, "runs", "full", "igblast_swig_v$SWIG_VERSION"))
 
 function parse_isotypes(raw::AbstractString)
     out = String[]
@@ -116,8 +122,9 @@ function ensure_swig_cli(version::AbstractString)
     dest
 end
 
-function ensure_prepared_reference(bin, gp::GermlinePaths, organism::AbstractString)
-    prefix = joinpath(ROOT, "deps", "swig", "refs", organism)
+function ensure_prepared_reference(bin, gp::GermlinePaths, organism::AbstractString,
+                                   version::AbstractString)
+    prefix = joinpath(ROOT, "deps", "swig", "refs", "v$version", organism)
     manifest = prefix * ".swig-reference.json"
     if isfile(manifest)
         println("using prepared reference $manifest")
@@ -137,10 +144,10 @@ function print_allele_by_panel(metrics)
     panels = unique(String(r["panel"]) for r in rows)
     println()
     println("allele vs gold")
-    println(rpad("tool", 28), join((rpad(p, 36) for p in panels), " "))
+    println(rpad("tool", 36), join((rpad(p, 36) for p in panels), " "))
     tools = unique(String(r["pred"]) for r in rows)
     for tool in tools
-        print(rpad(tool, 28))
+        print(rpad(tool, 36))
         for p in panels
             found = false
             for r in rows
@@ -156,9 +163,30 @@ function print_allele_by_panel(metrics)
     end
 end
 
+function simulation_airr_path(store::DirectoryRunStore, panel_id::AbstractString)
+    joinpath(store.root, "simulations",
+             replace(String(panel_id), r"[^\w\.-]" => "_") * ".airr.tsv.gz")
+end
+
+function write_run_joined_calls(store::DirectoryRunStore, suite::BenchSuite)
+    names = tool_name.(suite.tools)
+    parts = Tuple{String, Vector{CallRecord}, Vector{Pair{String, Vector{CallRecord}}}}[]
+    for p in suite.panels
+        gold = read_airr_calls(simulation_airr_path(store, p.id))
+        named = Pair{String, Vector{CallRecord}}[
+            n => read_airr_calls(predictions_path(store, p.id, n)) for n in names
+        ]
+        push!(parts, (p.id, gold, named))
+    end
+    dest = joinpath(store.root, "comparisons", "all_methods.calls.tsv.gz")
+    mkpath(dirname(dest))
+    write_joined_calls(dest, parts)
+    dest
+end
+
 const BIN = ensure_swig_cli(SWIG_VERSION)
 println("swig-cli v$SWIG_VERSION → $BIN")
-println("assigners riat_mp, aer, aer+igblast_balanced (prepared-reference)")
+println("assigners riat_mp, aer, aer+igblast_balanced, aer_robust+r_optimized, aer_robust+sensitive_d")
 println("V ", get(ENV, "IGBENCH_V", DEFAULT_V))
 println("D ", get(ENV, "IGBENCH_D", DEFAULT_D))
 println("J ", get(ENV, "IGBENCH_J", DEFAULT_J))
@@ -195,7 +223,7 @@ function swig_prep(name, assigner, prep, extra = String[])
     )
 end
 
-PREP = ensure_prepared_reference(BIN, gp, ORGANISM)
+PREP = ensure_prepared_reference(BIN, gp, ORGANISM, SWIG_VERSION)
 println("prepared-reference ", PREP)
 isfile(AUX) || error("IGBENCH_AUX is not a file: $AUX")
 
@@ -206,11 +234,16 @@ tools = AbstractAnnotator[
     swig_prep("swig-aer-prep", "aer", PREP),
     swig_prep("swig-aer-igblast-balanced", "aer", PREP,
               String["--calling-profile", "igblast_balanced"]),
+    swig_prep("swig-aer-robust-r-optimized", "aer_robust", PREP,
+              String["--calling-profile", "r_optimized"]),
+    swig_prep("swig-aer-robust-sensitive-d", "aer_robust", PREP,
+              String["--calling-profile", "sensitive_d"]),
 ]
 
 store = DirectoryRunStore(OUT)
 cache_dir = joinpath(OUT, "panel_cache")
 seed_panel_cache!(cache_dir, joinpath(OUT, "panel_cache_sim_igsim_indelp$(INDEL_P)_n$(N)"))
+seed_panel_cache!(cache_dir, joinpath(ROOT, "runs", "full", "igblast_swig_v0.38.1", "panel_cache"))
 suite = suite_from_manifest(man, tools)
 result = run_suite(suite;
                    mode = FullReportMode(),
@@ -224,4 +257,7 @@ for t in result.timing
     println(t["panel"], "  ", t["tool"], "  ", round(Float64(t["wall_s"]); digits = 3), " s  ",
             round(Float64(t["seq_per_s"]); digits = 1), " seq/s")
 end
-println(joinpath(result.store_path, "report.html"))
+println(joinpath(result.store_path, "report.json"))
+joined = write_run_joined_calls(store, suite)
+println("joined calls ", joined)
+println("viewer: IgBench.serve(\"" * result.store_path * "\")")

@@ -27,8 +27,10 @@ export type PanelMeta = {
   species?: string;
   n?: number;
   kind?: string;
+  has_gold?: boolean;
   sim_fasta?: string;
   sim_airr?: string;
+  germline_fasta?: string;
 };
 
 export type RunReport = {

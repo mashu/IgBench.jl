@@ -66,7 +66,10 @@ function main(args)
     store = DirectoryRunStore(opt.out)
     result = run_suite(suite; mode, store)
     println("wrote $(length(result.metrics)) metric rows → $(result.store_path)")
-    opt.mode == "full" && println(joinpath(result.store_path, "report.html"))
+    if opt.mode == "full"
+        println(joinpath(result.store_path, "report.json"))
+        println("viewer: IgBench.serve(\"" * result.store_path * "\")")
+    end
     result
 end
 

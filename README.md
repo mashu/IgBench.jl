@@ -15,25 +15,27 @@ IgFormer; optional standalone script for full reports.
 **Allele calling** is [`AlleleAccuracy`](@ref) (name `"allele"`):
 
 1. Empty / `NA` / `.` on **both** sides → `1` (correct no-call, including no D).
-2. Empty gold + pred call → `0` (false positive). Empty pred + gold call → `0`.
+2. Empty sim + pred call → `0` (false positive). Empty pred + sim call → `0`.
 3. Full-string match → `1`. Else split on **commas only** (slash is part of an
    IMGT dual name such as `IGHV3-23*01/IGHV3-23D*01`); any pred token equal to
-   any gold token → **`1 / n_pred`**.
-Every read is scored (empty gold is **not** skipped).
+   any sim token → **`1 / n_pred`**.
+Every read is scored (empty sim is **not** skipped).
 
 **Segmentation** is independent of the allele score:
 
 | name | meaning |
 |---|---|
 | `span_iou` | intersection over union |
-| `span_exact` | start **and** stop equal gold |
-| `span_start` | start equals gold |
-| `span_stop` | stop equals gold |
+| `span_exact` | start **and** stop equal sim |
+| `span_start` | start equals sim |
+| `span_stop` | stop equals sim |
 
-Empty gold span is skipped; missing pred vs present gold scores `0`.
+Empty sim span is skipped; missing pred vs present sim scores `0`.
 
 **Timing** is wall-clock seconds of the **scored** annotate pass, plus `n` and
-reads/s. Tools are not annotated twice.
+reads/s. Tools are not annotated twice. For IgBLAST this is NCBI `igblastn`
+only (`makeblastdb` is outside the timed window, matching a prepared SWIG
+reference).
 
 Panel ids name the **assign FASTA** and, for IgSim, the **sim allele-set**:
 `{source}__assign={db}__sim={all|minus_holdout|holdout_only}`.
@@ -83,13 +85,17 @@ julia --project=. scripts/run_bench.jl \
 
 ## Viewer
 
-Static TypeScript app in `web/` (Vite). It reads compact `report.json` — not the AIRR corpus.
+The viewer is a **static analysis page**. It does **not** run annotators.
 
-```bash
-cd web && npm install && npm run dev
-```
+1. **Benchmark (Julia):** `julia --project=. scripts/run_bench.jl --manifest … --mode full --out runs/full/demo`
+2. **Analyse:** `cd web && npm install && npm run dev`, then **Open run folder** on that directory.
+   Or `IgBench.serve("runs/full/demo")` and open
+   `https://mashu.github.io/IgBench.jl/dev/viewer/?run=http://127.0.0.1:8765/`.
 
-Then open the demo, drop a run’s `report.json`, or pass `?run=https://…/report.json`. GitHub Pages can host this later; the Julia package does not embed sequences or MSAs in the report.
+Hosted with the docs at
+[mashu.github.io/IgBench.jl/dev/viewer/](https://mashu.github.io/IgBench.jl/dev/viewer/).
+
+Miss bars, unique-vs-fewest-miss stacks, length/offset FASTA, closer heatmap, and overlap MSA are computed in the browser from gzipped AIRR + `germline/`. Each chart has **Export SVG**; the metrics and timing tables (and `metrics.tsv` / `timing.tsv` in the run folder) are for paper figures.
 
 ## Run artifacts (dashboard-ready)
 
@@ -101,20 +107,23 @@ runs/<mode>/<id>/
   manifest.json
   panels.json
   predictions/<panel>__<tool>.airr.tsv.gz
-  simulations/<panel>.airr.tsv.gz   # gold
+  simulations/<panel>.airr.tsv.gz   # sim
   metrics.jsonl          # one row per panel×compare×metric (+ step tags)
   metrics.json
+  metrics.tsv            # same rows, figure-ready
   timing.json
-  span_gallery.json      # compact offset hists + closer matrix (no MSA)
-  call_miss.json         # miss-length bins (no sequences)
-  report.json            # viewer payload (same compact fields)
+  timing.tsv
+  span_gallery.json      # not written; viewer analyses AIRR
+  call_miss.json         # not written; viewer analyses AIRR
+  germline/<panel>.fasta # assign V/D/J copied for the viewer
+  report.json            # viewer payload (metrics, timing, panels)
   summary.md             # full mode
-  report.html            # full mode; compact JSON inlined
+  report.html            # full mode; scores stub (analysis is the WASM viewer)
 ```
 
-Per-read sequences stay in gzipped AIRR. The HTML/JSON report does **not** embed
-MSAs or sequences. Interactive alignments are meant to be computed later from
-AIRR (static TypeScript viewer in `web/`).
+Per-read sequences stay in gzipped AIRR. Assign germline is copied to
+`germline/`. The HTML/JSON report does **not** embed MSAs, histograms, or
+sequences — the `web/` viewer computes analysis in WASM from AIRR.
 
 IgFormer (and any other client) should keep using [`run_suite`](@ref) as a
 library: [`DiagnosticMode`](@ref) writes `metrics.jsonl` only; [`FullReportMode`](@ref)

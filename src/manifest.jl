@@ -15,6 +15,8 @@ struct AirrSource
     species::String
     organism_param::String
     max_rows::Union{Nothing,Int}
+    label::String
+    use_gold::Bool
 end
 
 function AirrSource(;
@@ -25,11 +27,14 @@ function AirrSource(;
                     db_label::AbstractString = id,
                     gold_germline = nothing,
                     organism_param::AbstractString = species,
-                    max_rows = nothing)
+                    max_rows = nothing,
+                    label::AbstractString = "",
+                    use_gold::Bool = true)
     gold = isnothing(gold_germline) ? germline : gold_germline
     AirrSource(String(id), String(db_label), String(path), germline, gold,
                String(species), String(organism_param),
-               isnothing(max_rows) ? nothing : Int(max_rows))
+               isnothing(max_rows) ? nothing : Int(max_rows),
+               String(label), use_gold)
 end
 
 """
@@ -101,6 +106,8 @@ function manifest_to_dict(m::DatasetManifest)
             "species" => a.species,
             "organism_param" => a.organism_param,
             "max_rows" => a.max_rows,
+            "label" => a.label,
+            "use_gold" => a.use_gold,
             "germline" => germline_to_dict(a.germline),
             "gold_germline" => germline_to_dict(a.gold_germline),
         ) for a in m.airr],

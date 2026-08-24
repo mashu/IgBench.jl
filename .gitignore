@@ -9,3 +9,4 @@ runs/
 deps/
 web/node_modules/
 web/dist/
+web/crates/igbench-wasm/target/

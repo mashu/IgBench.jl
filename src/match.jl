@@ -91,7 +91,7 @@ allele_score(pred::AbstractString, gold::Missing) = allele_score(pred, "")
 allele_score(::Missing, ::Missing) = 1.0
 
 """
-Intersection-over-union of pred vs gold (1-based inclusive).
+Intersection-over-union of pred vs sim (1-based inclusive).
 
 Empty **gold** → `NaN` (caller skips). Empty **pred** vs present gold → `0`.
 """

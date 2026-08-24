@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:wasm": "cargo build --manifest-path crates/igbench-wasm/Cargo.toml --target wasm32-unknown-unknown --release && cp crates/igbench-wasm/target/wasm32-unknown-unknown/release/igbench_wasm.wasm public/igbench.wasm",
     "preview": "vite preview"
   },
   "devDependencies": {

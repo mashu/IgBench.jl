@@ -226,7 +226,7 @@ const CONTRAST_SAMPLE_TOP = 6
 const CONTRAST_SAMPLE_MIN_FRAC = 0.01
 const CONTRAST_BIN_TOP = 3
 
-"""Absolute edge error vs gold. Missing spans are worse than any finite offset."""
+"""Absolute edge error vs sim. Missing spans are worse than any finite offset."""
 function edge_abs_error(kind, pred::Span, gold::Span)
     d = span_delta(kind, pred, gold)
     d === nothing && return typemax(Int)
@@ -304,7 +304,7 @@ function build_contrast_pack(preds, gold, idx, names, ixs, winner, loser, n_exac
     )
 end
 
-"""FASTA-ready reads for the column tool on this heatmap pair, tagged with Δ vs gold."""
+"""FASTA-ready reads for the column tool on this heatmap pair, tagged with Δ vs sim."""
 function contrast_loser_reads(preds, gold, ixs, winner, loser, locus, kind)
     reads = Dict{String,Any}[]
     for i in ixs
@@ -440,7 +440,7 @@ function sample_record(gold::CallRecord, focus::AbstractString, pred::CallRecord
     pname, pseq = lookup_germline(idx, pcall)
     iou = span_iou(pspan, gspan)
     gs, ge = span_bounds(gspan)
-    trims = Tuple{String,Int,Int,String}[("gold", gs, ge, gcall)]
+    trims = Tuple{String,Int,Int,String}[("sim", gs, ge, gcall)]
     tool_spans = Dict{String,Any}()
     for (tname, rec) in peers
         ts, te = span_bounds(record_span(rec, locus))
@@ -570,7 +570,7 @@ function span_gallery_cell(preds::AbstractDict{<:AbstractString,<:AbstractVector
     Dict{String,Any}(
         "panel" => String(panel),
         "pred" => focus,
-        "ref" => ":gold",
+        "ref" => "sim",
         "locus" => locus_key(locus),
         "kind" => kind_key(kind),
         "n_scored" => n,
