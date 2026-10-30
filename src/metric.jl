@@ -21,8 +21,8 @@ function locus_scores(pred::AbstractVector{CallRecord}, ref::AbstractVector{Call
                       score_fn)
     length(pred) == length(ref) || error("pred/ref length mismatch")
     n = length(pred)
-    sv = sd = sj = 0.0
-    vn = dn = jn = 0
+    sv = sd = sj = sc = 0.0
+    vn = dn = jn = cn = 0
     for i in 1:n
         if !call_field_empty(ref[i].v_call)
             vn += 1
@@ -36,11 +36,16 @@ function locus_scores(pred::AbstractVector{CallRecord}, ref::AbstractVector{Call
             dn += 1
             sd += Float64(score_fn(pred[i].d_call, ref[i].d_call))
         end
+        if !call_field_empty(ref[i].c_call)
+            cn += 1
+            sc += Float64(score_fn(pred[i].c_call, ref[i].c_call))
+        end
     end
     MetricValue(v = vn == 0 ? NaN : sv / vn,
                 d = dn == 0 ? NaN : sd / dn,
                 j = jn == 0 ? NaN : sj / jn,
-                n = n, d_n = dn, v_n = vn, j_n = jn)
+                c = cn == 0 ? NaN : sc / cn,
+                n = n, d_n = dn, v_n = vn, j_n = jn, c_n = cn)
 end
 
 """Like [`locus_scores`](@ref) but only over **empty** gold (spurious pred calls)."""
@@ -48,8 +53,8 @@ function locus_absent_gold_scores(pred::AbstractVector{CallRecord},
                                   ref::AbstractVector{CallRecord}, score_fn)
     length(pred) == length(ref) || error("pred/ref length mismatch")
     n = length(pred)
-    sv = sd = sj = 0.0
-    vn = dn = jn = 0
+    sv = sd = sj = sc = 0.0
+    vn = dn = jn = cn = 0
     for i in 1:n
         if call_field_empty(ref[i].v_call)
             vn += 1
@@ -63,11 +68,16 @@ function locus_absent_gold_scores(pred::AbstractVector{CallRecord},
             dn += 1
             sd += Float64(score_fn(pred[i].d_call, ref[i].d_call))
         end
+        if call_field_empty(ref[i].c_call)
+            cn += 1
+            sc += Float64(score_fn(pred[i].c_call, ref[i].c_call))
+        end
     end
     MetricValue(v = vn == 0 ? NaN : sv / vn,
                 d = dn == 0 ? NaN : sd / dn,
                 j = jn == 0 ? NaN : sj / jn,
-                n = n, d_n = dn, v_n = vn, j_n = jn)
+                c = cn == 0 ? NaN : sc / cn,
+                n = n, d_n = dn, v_n = vn, j_n = jn, c_n = cn)
 end
 
 """Build aligned [`CallRecord`](@ref)s from parallel V/D/J call columns."""
@@ -81,7 +91,7 @@ function call_records(v_calls::AbstractVector, d_calls::AbstractVector,
 end
 
 """
-**Standard** tool-vs-gold allele metric: `1/n` on comma-separated ties.
+**Standard** tool-vs-gold allele metric: Jaccard on comma-separated allele sets.
 
 See [`allele_score`](@ref). Empty vs empty = correct; empty gold is not skipped.
 """
@@ -94,16 +104,18 @@ function locus_all_scores(pred::AbstractVector{CallRecord}, ref::AbstractVector{
                          score_fn)
     length(pred) == length(ref) || error("pred/ref length mismatch")
     n = length(pred)
-    sv = sd = sj = 0.0
+    sv = sd = sj = sc = 0.0
     for i in 1:n
         sv += Float64(score_fn(pred[i].v_call, ref[i].v_call))
         sj += Float64(score_fn(pred[i].j_call, ref[i].j_call))
         sd += Float64(score_fn(pred[i].d_call, ref[i].d_call))
+        sc += Float64(score_fn(pred[i].c_call, ref[i].c_call))
     end
     MetricValue(v = n == 0 ? NaN : sv / n,
                 d = n == 0 ? NaN : sd / n,
                 j = n == 0 ? NaN : sj / n,
-                n = n, d_n = n, v_n = n, j_n = n)
+                c = n == 0 ? NaN : sc / n,
+                n = n, d_n = n, v_n = n, j_n = n, c_n = n)
 end
 
 """1 if the pred call is non-empty (gold already present). Empty pred = miss."""
@@ -139,10 +151,12 @@ function locus_span_scores(pred::AbstractVector{CallRecord},
         v = mean_score(r -> r.v_span, r -> r.v_span),
         d = mean_score(r -> r.d_span, r -> r.d_span),
         j = mean_score(r -> r.j_span, r -> r.j_span),
+        c = mean_score(r -> r.c_span, r -> r.c_span),
         n = length(pred),
         d_n = count(r -> !isempty(r.d_span), ref),
         v_n = count(r -> !isempty(r.v_span), ref),
         j_n = count(r -> !isempty(r.j_span), ref),
+        c_n = count(r -> !isempty(r.c_span), ref),
     )
 end
 
@@ -151,7 +165,7 @@ struct SpanIoU <: AbstractMetric end
 metric_name(::SpanIoU) = "span_iou"
 evaluate(::SpanIoU, pred, ref) = locus_span_scores(pred, ref, span_iou)
 
-"""Fraction of reads where start and stop both equal gold."""
+"""Fraction of reads where start and end both equal gold."""
 struct SpanExact <: AbstractMetric end
 metric_name(::SpanExact) = "span_exact"
 evaluate(::SpanExact, pred, ref) = locus_span_scores(pred, ref, span_exact)
@@ -161,10 +175,13 @@ struct SpanStart <: AbstractMetric end
 metric_name(::SpanStart) = "span_start"
 evaluate(::SpanStart, pred, ref) = locus_span_scores(pred, ref, span_start)
 
-"""Fraction of reads where stop equals gold."""
-struct SpanStop <: AbstractMetric end
-metric_name(::SpanStop) = "span_stop"
-evaluate(::SpanStop, pred, ref) = locus_span_scores(pred, ref, span_stop)
+"""Fraction of reads where the interval end equals gold."""
+struct SpanEnd <: AbstractMetric end
+metric_name(::SpanEnd) = "span_end"
+evaluate(::SpanEnd, pred, ref) = locus_span_scores(pred, ref, span_end)
+
+"""Alias for [`SpanEnd`](@ref) (interval end, not a stop codon)."""
+const SpanStop = SpanEnd
 
 """1 if the pred span is non-empty (gold already present). Empty pred = miss."""
 span_is_present(pred::Span, ::Span) = !isempty(pred)
@@ -174,9 +191,12 @@ struct SpanPresent <: AbstractMetric end
 metric_name(::SpanPresent) = "span_present"
 evaluate(::SpanPresent, pred, ref) = locus_span_scores(pred, ref, span_is_present)
 
-"""Default metric set: allele score plus independent span metrics."""
+"""Default metric set: allele score plus independent span edge metrics.
+
+`SpanExact` is available but not default — headline span scores are start/end.
+"""
 default_metrics() = AbstractMetric[AlleleAccuracy(), CallPresent(), CallExtra(), SpanIoU(),
-                                   SpanExact(), SpanStart(), SpanStop(), SpanPresent()]
+                                   SpanStart(), SpanEnd(), SpanPresent()]
 
 """Tool-vs-tool: same metric set (allele + spans)."""
 agreement_metrics() = default_metrics()

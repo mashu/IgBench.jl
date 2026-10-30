@@ -63,6 +63,13 @@ export function fmtSec(v: unknown): string {
   return `${v.toFixed(3)} s`;
 }
 
+export function fmtRate(v: unknown): string {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "—";
+  if (v >= 100) return String(Math.round(v));
+  if (v >= 10) return v.toFixed(1);
+  return v.toFixed(2);
+}
+
 export function niceMax(v: number): number {
   if (!(v > 0)) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
@@ -115,17 +122,110 @@ export function rowsToTsv(
   return `${lines.join("\n")}\n`;
 }
 
-export function downloadSvg(filename: string, svg: SVGSVGElement): void {
+export type LegendItem = { name: string; color: string };
+
+export function legendItemsFrom(el: Element | null): LegendItem[] {
+  if (!el) return [];
+  const out: LegendItem[] = [];
+  for (const span of el.children) {
+    if (!(span instanceof HTMLElement)) continue;
+    const name = (span.textContent || "").replace(/\s+/g, " ").trim();
+    if (!name) continue;
+    const swatch = span.querySelector("i");
+    let color = "#111111";
+    if (swatch instanceof HTMLElement) {
+      color = swatch.style.backgroundColor || swatch.style.background || getComputedStyle(swatch).backgroundColor || color;
+    }
+    out.push({ name, color });
+  }
+  return out;
+}
+
+function legendTextWidth(name: string, font: string): number {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return Math.max(24, name.length * 7);
+  ctx.font = font;
+  return ctx.measureText(name).width;
+}
+
+function paintSvgLegend(svg: SVGSVGElement, items: LegendItem[], plotW: number, plotH: number): number {
+  if (!items.length) return 0;
+  const NS = "http://www.w3.org/2000/svg";
+  const font = "13px ui-sans-serif, system-ui, sans-serif";
+  const swatch = 8;
+  const gap = 8;
+  const trail = 22;
+  const rowH = 20;
+  const padX = 18;
+  const padTop = 10;
+  const padBot = 14;
+  const maxW = Math.max(120, plotW - padX * 2);
+  const measured = items.map((it) => ({
+    ...it,
+    width: swatch + gap + legendTextWidth(it.name, font) + trail,
+  }));
+  const rows: typeof measured[] = [[]];
+  let rowW = 0;
+  for (const it of measured) {
+    const cur = rows[rows.length - 1]!;
+    if (cur.length && rowW + it.width > maxW) {
+      rows.push([it]);
+      rowW = it.width;
+    } else {
+      cur.push(it);
+      rowW += it.width;
+    }
+  }
+  const extra = padTop + rows.length * rowH + padBot;
+  const g = document.createElementNS(NS, "g");
+  g.setAttribute("aria-label", "legend");
+  rows.forEach((row, ri) => {
+    const used = row.reduce((s, it) => s + it.width, 0) - trail;
+    let x = (plotW - used) / 2;
+    const y = plotH + padTop + ri * rowH + 12;
+    for (const it of row) {
+      const c = document.createElementNS(NS, "rect");
+      c.setAttribute("x", String(x));
+      c.setAttribute("y", String(y - swatch + 1));
+      c.setAttribute("width", String(swatch));
+      c.setAttribute("height", String(swatch));
+      c.setAttribute("rx", String(swatch / 2));
+      c.setAttribute("ry", String(swatch / 2));
+      c.setAttribute("fill", it.color);
+      g.appendChild(c);
+      const t = document.createElementNS(NS, "text");
+      t.setAttribute("x", String(x + swatch + gap));
+      t.setAttribute("y", String(y));
+      t.setAttribute("fill", "#52525b");
+      t.setAttribute("font-size", "13");
+      t.setAttribute("font-family", "ui-sans-serif, system-ui, sans-serif");
+      t.textContent = it.name;
+      g.appendChild(t);
+      x += it.width;
+    }
+  });
+  svg.appendChild(g);
+  return extra;
+}
+
+export function downloadSvg(filename: string, svg: SVGSVGElement, legend: readonly LegendItem[] = []): void {
   const clone = svg.cloneNode(true) as SVGSVGElement;
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   const vb = (clone.getAttribute("viewBox") || "0 0 920 360").trim().split(/[\s,]+/);
-  const w = vb[2] || "920";
-  const h = vb[3] || "360";
+  const x0 = Number(vb[0] || 0);
+  const y0 = Number(vb[1] || 0);
+  const w = Number(vb[2] || 920);
+  const h = Number(vb[3] || 360);
+  const extra = paintSvgLegend(clone, legend.slice(), w, h);
+  const H = h + extra;
+  clone.setAttribute("viewBox", `${x0} ${y0} ${w} ${H}`);
+  clone.setAttribute("height", String(H));
   const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  bg.setAttribute("x", "0");
-  bg.setAttribute("y", "0");
-  bg.setAttribute("width", w);
-  bg.setAttribute("height", h);
+  bg.setAttribute("x", String(x0));
+  bg.setAttribute("y", String(y0));
+  bg.setAttribute("width", String(w));
+  bg.setAttribute("height", String(H));
   bg.setAttribute("fill", "#ffffff");
   clone.insertBefore(bg, clone.firstChild);
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}`;

@@ -8,6 +8,7 @@ const AIRR_COLUMNS = (
     "v_sequence_start", "v_sequence_end",
     "d_sequence_start", "d_sequence_end",
     "j_sequence_start", "j_sequence_end",
+    "c_call", "c_sequence_start", "c_sequence_end",
 )
 
 function open_airr_read(path::AbstractString)
@@ -44,7 +45,8 @@ function airr_span_field(start_s, end_s)
 end
 
 span_start_str(s::Span) = isempty(s) ? "" : string(s.start)
-span_stop_str(s::Span) = isempty(s) ? "" : string(s.stop)
+span_end_str(s::Span) = isempty(s) ? "" : string(s.stop)
+span_stop_str(s::Span) = span_end_str(s)
 
 """
     read_airr_calls(path; max_rows, skip_nonproductive) -> Vector{CallRecord}
@@ -71,6 +73,9 @@ function read_airr_calls(path::AbstractString;
         de = get(col, "d_sequence_end", 0)
         js = get(col, "j_sequence_start", 0)
         je = get(col, "j_sequence_end", 0)
+        has_c = haskey(col, "c_call")
+        cs = get(col, "c_sequence_start", 0)
+        ce = get(col, "c_sequence_end", 0)
         for line in eachline(io)
             isempty(strip(line)) && continue
             cols = split(line, '\t'; limit = length(header))
@@ -93,6 +98,8 @@ function read_airr_calls(path::AbstractString;
                 (vs == 0 || ve == 0) ? EMPTY_SPAN : airr_span_field(cols[vs], cols[ve]),
                 (ds == 0 || de == 0) ? EMPTY_SPAN : airr_span_field(cols[ds], cols[de]),
                 (js == 0 || je == 0) ? EMPTY_SPAN : airr_span_field(cols[js], cols[je]),
+                has_c && !(getc("c_call") in ("", "NA", ".")) ? getc("c_call") : "",
+                (cs == 0 || ce == 0) ? EMPTY_SPAN : airr_span_field(cols[cs], cols[ce]),
             )
             push!(records, rec)
             !isnothing(max_rows) && length(records) >= Int(max_rows) && break
@@ -113,9 +120,11 @@ function write_fasta_calls(path::AbstractString, rows::AbstractVector{CallRecord
             !isempty(r.v_call) && print(io, " v_call=", r.v_call)
             !isempty(r.d_call) && print(io, " d_call=", r.d_call)
             !isempty(r.j_call) && print(io, " j_call=", r.j_call)
+            !isempty(r.c_call) && print(io, " c_call=", r.c_call)
             print(io, fasta_span_tag("v_span", r.v_span),
                       fasta_span_tag("d_span", r.d_span),
                       fasta_span_tag("j_span", r.j_span),
+                      fasta_span_tag("c_span", r.c_span),
                       '\n', r.sequence, '\n')
         end
     end
@@ -130,9 +139,10 @@ function write_airr_calls(path::AbstractString, rows::AbstractVector{CallRecord}
             println(io, join((
                 r.sequence_id, r.sequence,
                 r.v_call, r.d_call, r.j_call,
-                span_start_str(r.v_span), span_stop_str(r.v_span),
-                span_start_str(r.d_span), span_stop_str(r.d_span),
-                span_start_str(r.j_span), span_stop_str(r.j_span),
+                span_start_str(r.v_span), span_end_str(r.v_span),
+                span_start_str(r.d_span), span_end_str(r.d_span),
+                span_start_str(r.j_span), span_end_str(r.j_span),
+                r.c_call, span_start_str(r.c_span), span_end_str(r.c_span),
             ), '\t'))
         end
     end
@@ -144,13 +154,15 @@ const JOINED_CALL_FIELDS = (
     "v_sequence_start", "v_sequence_end",
     "d_sequence_start", "d_sequence_end",
     "j_sequence_start", "j_sequence_end",
+    "c_call", "c_sequence_start", "c_sequence_end",
 )
 
 function source_call_values(r::CallRecord)
     (r.v_call, r.d_call, r.j_call,
-     span_start_str(r.v_span), span_stop_str(r.v_span),
-     span_start_str(r.d_span), span_stop_str(r.d_span),
-     span_start_str(r.j_span), span_stop_str(r.j_span))
+     span_start_str(r.v_span), span_end_str(r.v_span),
+     span_start_str(r.d_span), span_end_str(r.d_span),
+     span_start_str(r.j_span), span_end_str(r.j_span),
+     r.c_call, span_start_str(r.c_span), span_end_str(r.c_span))
 end
 
 function joined_call_headers(sources::AbstractVector{<:AbstractString})

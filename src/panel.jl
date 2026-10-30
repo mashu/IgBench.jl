@@ -18,18 +18,21 @@ abstract type AbstractPanel end
 
 panel_id(p::AbstractPanel) = p.id
 
-"""Convert IgSim labeled read → [`CallRecord`](@ref)."""
-function callrecord_from_labeled(r::IgSim.LabeledRead, id::AbstractString)
+"""Convert IgSim labeled read → [`CallRecord`](@ref), with `placed` constant bases."""
+function callrecord_from_labeled(r::IgSim.LabeledRead, id::AbstractString,
+                                 placed::PlacedConstant)
     sp = r.spans
     CallRecord(
         String(id),
-        r.sequence,
+        placed.sequence,
         r.v_call,
         ismissing(r.d_call) ? "" : String(r.d_call),
         r.j_call,
         Span(sp.v.start, sp.v.stop),
         Span(sp.d.start, sp.d.stop),
         Span(sp.j.start, sp.j.stop),
+        placed.allele,
+        placed.span,
     )
 end
 
@@ -42,7 +45,9 @@ function sim_panel_id(source::SimSource, sim_set::Symbol)
 end
 
 function airr_panel_id(source::AirrSource)
-    "$(source.id)__assign=$(source.db_label)"
+    base = "$(source.id)__assign=$(source.db_label)"
+    isnothing(source.max_rows) && return base
+    base * "__n=$(source.max_rows)"
 end
 
 """Allele names in a germline FASTA (IgSim header parsing)."""
@@ -107,8 +112,8 @@ function SimGoldPanel(source::SimSource, sim_set::Symbol;
         error("sim_set must be one of $SIM_SETS; got $sim_set")
     gp = isnothing(assign) ? source.germline : assign
     label = isnothing(assign_label) ? source.db_label : String(assign_label)
-    SimGoldPanel(sim_panel_id(source.id, label, sim_set), source, sim_set,
-                 isnothing(n) ? source.n : Int(n), gp, label)
+    SimGoldPanel(sim_panel_id(source.id, label, sim_set) * constant_panel_tag(source.constant),
+                 source, sim_set, isnothing(n) ? source.n : Int(n), gp, label)
 end
 
 function sim_set_seed_offset(sim_set::Symbol)
@@ -138,8 +143,16 @@ function load_panel(p::SimGoldPanel)
         reads[i] = gen(rng)
     end
     ids = ["$(p.id)_$i" for i in 1:length(reads)]
-    gold = CallRecord[callrecord_from_labeled(reads[i], ids[i]) for i in eachindex(reads)]
-    seqs = String[r.sequence for r in reads]
+    c_rng = MersenneTwister((src.seed + sim_set_seed_offset(p.sim_set)) ⊻ CONSTANT_STREAM)
+    gold = Vector{CallRecord}(undef, length(reads))
+    seqs = Vector{String}(undef, length(reads))
+    for i in eachindex(reads)
+        r = reads[i]
+        placed = place_constant(r.sequence, Span(r.spans.j.start, r.spans.j.stop),
+                                src.constant, c_rng)
+        seqs[i] = placed.sequence
+        gold[i] = callrecord_from_labeled(r, ids[i], placed)
+    end
     agp = p.assign
     meta = Dict{String,Any}(
         "kind" => "sim",
@@ -156,8 +169,10 @@ function load_panel(p::SimGoldPanel)
         "seed" => src.seed,
         "source_id" => src.id,
         "holdout_v" => src.holdout_v,
+        "has_gold" => true,
     )
     !isempty(src.label) && (meta["label"] = src.label)
+    write_constant_meta!(meta, src.constant)
     PanelData(p.id, src.species, agp, seqs, ids, gold, meta)
 end
 
@@ -261,8 +276,10 @@ function panel_data_from_rows(p::AbstractPanel, rows::Vector{CallRecord},
                               meta::Dict{String,Any})
     ids = String[r.sequence_id for r in rows]
     seqs = String[r.sequence for r in rows]
+    # Cached AIRR for use_gold=false is sequence-only; do not treat it as sim gold.
+    gold = get(meta, "has_gold", true) === false ? nothing : rows
     PanelData(panel_id(p), panel_species(p), panel_germline(p),
-              seqs, ids, rows, meta)
+              seqs, ids, gold, meta)
 end
 
 function rows_for_cache(data::PanelData)

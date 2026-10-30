@@ -119,7 +119,7 @@ pub fn span_start(pred: Span, gold: Span) -> f64 {
     }
 }
 
-pub fn span_stop(pred: Span, gold: Span) -> f64 {
+pub fn span_end(pred: Span, gold: Span) -> f64 {
     if gold.is_empty() {
         return f64::NAN;
     }
@@ -131,6 +131,11 @@ pub fn span_stop(pred: Span, gold: Span) -> f64 {
     } else {
         0.0
     }
+}
+
+/// Interval end match. Same as [`span_end`].
+pub fn span_stop(pred: Span, gold: Span) -> f64 {
+    span_end(pred, gold)
 }
 
 #[cfg(test)]

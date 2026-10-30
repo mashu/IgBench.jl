@@ -92,8 +92,9 @@ Pass `cache = PanelCache(dir)` to freeze panel sequences across diagnostic steps
 
 Each tool is annotated **once** per panel; that pass is timed and scored.
 IgBLAST wall time is NCBI `igblastn` only (`makeblastdb` is not included).
-Pass `reuse_predictions=true` with a [`DirectoryRunStore`](@ref) to load
-existing `predictions/<panel>__<tool>.airr.tsv.gz` instead of re-annotating.
+MiXCR wall time is `mixcr align` only (`buildLibrary` / `exportAirr` parse
+outside the clock). Pass `reuse_predictions=true` with a [`DirectoryRunStore`](@ref)
+to load existing `predictions/<panel>__<tool>.airr.tsv.gz` instead of re-annotating.
 """
 function run_suite(suite::BenchSuite;
                    mode::RunMode = FullReportMode(),
@@ -188,6 +189,14 @@ function run_suite(suite::BenchSuite;
         end
     end
 
+    germ = nothing
+    for p in suite.panels
+        germ = panel_germline(p)
+        break
+    end
+    recipes = [tool_recipe(t; germline = germ) for t in suite.tools]
+    write_tool_commands!(store_obj, recipes)
+
     payload = Dict{String,Any}(
         "schema_version" => SCHEMA_VERSION,
         "suite" => suite.name,
@@ -195,6 +204,7 @@ function run_suite(suite::BenchSuite;
         "step" => step,
         "tags" => tag_dict,
         "tools" => [tool_name(t) for t in suite.tools],
+        "tool_commands" => recipes,
         "panels" => panels_meta,
         "metrics" => metric_rows,
         "timing" => timing_rows,

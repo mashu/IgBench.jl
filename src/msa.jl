@@ -1,7 +1,7 @@
 # msa.jl — Query-anchored overlap MSA for untrimmed query + germline + span clips.
 #
 # Star MSA: overlap-align the full query to the full germline, then project each
-# tool's [start, stop] onto those columns. That is the VDJ special case of POA
+# tool's [start, end] onto those columns. That is the VDJ special case of POA
 # (tools are the same read cut at different V/D/J bounds), so a general graph
 # aligner is unnecessary at gallery size.
 
@@ -128,13 +128,13 @@ function traceback_overlap(q::AbstractString, s::AbstractString, ptr::Matrix{UIn
     qstr, sstr, match_line(qstr, sstr)
 end
 
-"""Keep query bases in `[start, stop]` (1-based, inclusive); other query bases become gaps."""
-function project_query_span(query_aln::AbstractString, start::Integer, stop::Integer)
+"""Keep query bases in `[start, last]` (1-based, inclusive); other query bases become gaps."""
+function project_query_span(query_aln::AbstractString, start::Integer, last::Integer)
     n = ncodeunits(query_aln)
     buf = Vector{UInt8}(undef, n)
     qpos = 0
     lo = Int(start)
-    hi = Int(stop)
+    hi = Int(last)
     for i in 1:n
         c = codeunit(query_aln, i)
         if c == UInt8('-')
@@ -147,14 +147,15 @@ function project_query_span(query_aln::AbstractString, start::Integer, stop::Int
     String(buf)
 end
 
-"""Project a query alignment row so bases after `stop` (1-based, inclusive) become gaps."""
-project_query_stop(query_aln::AbstractString, stop::Integer) =
-    project_query_span(query_aln, 1, stop)
+"""Project a query alignment row so bases after `last` (1-based, inclusive) become gaps."""
+project_query_end(query_aln::AbstractString, last::Integer) =
+    project_query_span(query_aln, 1, last)
+project_query_stop(query_aln::AbstractString, last::Integer) = project_query_end(query_aln, last)
 
 """
-MSA rows: untrimmed query, untrimmed germline, then named `[start, stop]` clips.
+MSA rows: untrimmed query, untrimmed germline, then named `[start, end]` clips.
 
-`trims` is `(name, start, stop, call)` in display order.
+`trims` is `(name, start, end, call)` in display order.
 """
 function query_germline_msa(query::AbstractString, gl_name::AbstractString,
                             gl_seq::AbstractString, trims)
@@ -168,15 +169,15 @@ function query_germline_msa(query::AbstractString, gl_name::AbstractString,
     for t in trims
         name = String(t[1])
         start = Int(t[2])
-        stop = Int(t[3])
+        last = Int(t[3])
         call = String(t[4])
         push!(rows, Dict{String,Any}(
             "id" => name,
             "label" => name,
             "kind" => "trim",
-            "seq" => project_query_span(qa, start, stop),
+            "seq" => project_query_span(qa, start, last),
             "start" => start,
-            "stop" => stop,
+            "end" => last,
             "call" => call,
         ))
     end

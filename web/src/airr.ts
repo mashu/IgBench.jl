@@ -1,4 +1,4 @@
-export type Span = { start: number; stop: number };
+export type Span = { start: number; end: number };
 
 export type CallRow = {
   id: string;
@@ -11,18 +11,18 @@ export type CallRow = {
   j: Span;
 };
 
-export const EMPTY: Span = { start: 0, stop: -1 };
+export const EMPTY: Span = { start: 0, end: -1 };
 
 export function spanEmpty(s: Span): boolean {
-  return s.stop < s.start;
+  return s.end < s.start;
 }
 
-function parseSpan(start: string | undefined, stop: string | undefined): Span {
-  if (!start || !stop || start === "NA" || stop === "NA") return EMPTY;
+function parseSpan(start: string | undefined, end: string | undefined): Span {
+  if (!start || !end || start === "NA" || end === "NA") return EMPTY;
   const s = Number(start);
-  const e = Number(stop);
+  const e = Number(end);
   if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return EMPTY;
-  return { start: s, stop: e };
+  return { start: s, end: e };
 }
 
 export function parseAirr(text: string): CallRow[] {

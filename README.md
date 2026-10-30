@@ -16,33 +16,39 @@ IgFormer; optional standalone script for full reports.
 
 1. Empty / `NA` / `.` on **both** sides → `1` (correct no-call, including no D).
 2. Empty sim + pred call → `0` (false positive). Empty pred + sim call → `0`.
-3. Full-string match → `1`. Else split on **commas only** (slash is part of an
-   IMGT dual name such as `IGHV3-23*01/IGHV3-23D*01`); any pred token equal to
-   any sim token → **`1 / n_pred`**.
+3. Else split on **commas only** (slash is part of an IMGT dual name such as
+   `IGHV3-23*01/IGHV3-23D*01`) into sets; score =
+   **Jaccard** `|P ∩ G| / |P ∪ G|` (e.g. `X,Y` vs `X` → `0.5`).
 Every read is scored (empty sim is **not** skipped).
 
-**Segmentation** is independent of the allele score:
+**Segmentation** is independent of the allele score (headline edges are start/end):
 
 | name | meaning |
 |---|---|
 | `span_iou` | intersection over union |
-| `span_exact` | start **and** stop equal sim |
 | `span_start` | start equals sim |
-| `span_stop` | stop equals sim |
+| `span_end` | end equals sim |
+
+(`span_exact` still exists as an API metric but is not in the default set.)
 
 Empty sim span is skipped; missing pred vs present sim scores `0`.
 
 **Timing** is wall-clock seconds of the **scored** annotate pass, plus `n` and
 reads/s. Tools are not annotated twice. For IgBLAST this is NCBI `igblastn`
-only (`makeblastdb` is outside the timed window, matching a prepared SWIG
-reference).
+only (`makeblastdb` is outside the timed window). For MiXCR this is
+`mixcr align` only (`buildLibrary` / `exportAirr` outside the clock). For
+vdj-assign this is the `vdj-assign` process (germline load + assignment +
+AIRR stdout); Julia FASTA write and TSV parse are outside the clock.
 
 Panel ids name the **assign FASTA** and, for IgSim, the **sim allele-set**:
 `{source}__assign={db}__sim={all|minus_holdout|holdout_only}`.
 
 **Built-in tool:** [IgBLAST.jl](https://github.com/mashu/IgBLAST.jl) via a Package
-Extension (optional at load time). SwiftIG (CLI) and IgFormer plug in with **no**
-package dependency.
+Extension (optional at load time). SwiftIG / MiXCR / vdj-assign (CLI) and
+IgFormer plug in with **no** package dependency. MiXCR requires `MI_LICENSE`
+(or `MI_LICENSE_FILE`) and a prepared library path (`MIXCR_LIBRARY` for
+`scripts/run_bench.jl`). vdj-assign needs a release binary (`VDJ_ASSIGN_BIN`
+or `vdj-assign` on `PATH`).
 
 ## Installation
 
@@ -83,6 +89,26 @@ julia --project=. scripts/run_bench.jl \
   --out runs/full/demo
 ```
 
+Independent GenAIRR round (bundled `rhesus_igh`, no IgSim): see
+`examples/compare_igblast_swig_genairr.jl` (`pip install GenAIRR`).
+
+IgBLAST vs SwiftIG vs MiXCR on IgSim (see `examples/compare_igblast_swig.jl`):
+defaults are **rhesus**. For a parallel **human** KI+1KGP sim (IgM/IgG, no real AIRR):
+
+```bash
+export IGBENCH_V=/home/mateusz/IgHExpressed2026/database/KI+1KGP-IGHV-SHORT.fasta
+export IGBENCH_D=/home/mateusz/IgHExpressed2026/database/KI+1KGP-IGHD-SHORT.fasta
+export IGBENCH_J=/home/mateusz/IgHExpressed2026/database/KI+1KGP-IGHJ-SHORT.fasta
+export IGBENCH_AUX=/home/mateusz/IgHExpressed2026/database/KI+1KGP_human_gl.aux
+export IGBENCH_ORGANISM=human IGBENCH_SPECIES=human MIXCR_TAXON_ID=9606
+export IGBENCH_AIRR=
+export IGBENCH_OUT=$PWD/runs/full/igblast_swig_v0.38.10_human
+julia --project=/tmp/igbench-swig examples/compare_igblast_swig.jl
+```
+
+Use a separate `IGBENCH_OUT` (and species-tagged panel ids) so human and rhesus
+panel caches never collide.
+
 ## Viewer
 
 The viewer is a **static analysis page**. It does **not** run annotators.
@@ -95,7 +121,7 @@ The viewer is a **static analysis page**. It does **not** run annotators.
 Hosted with the docs at
 [mashu.github.io/IgBench.jl/dev/viewer/](https://mashu.github.io/IgBench.jl/dev/viewer/).
 
-Miss bars, unique-vs-fewest-miss stacks, length/offset FASTA, closer heatmap, and overlap MSA are computed in the browser from gzipped AIRR + `germline/`. Each chart has **Export SVG**; the metrics and timing tables (and `metrics.tsv` / `timing.tsv` in the run folder) are for paper figures.
+Miss bars (stacked vs the best tool on that locus — fewest empty calls), length/offset FASTA, closer heatmap, and overlap MSA are computed in the browser from gzipped AIRR + `germline/`. Each chart has **Export SVG**; the metrics and timing tables (and `metrics.tsv` / `timing.tsv` in the run folder) are for paper figures.
 
 ## Run artifacts (dashboard-ready)
 
@@ -131,7 +157,7 @@ adds the compact report plus predictions for other tools to compare.
 
 ## Extending
 
-- **Tool:** subtype `AbstractAnnotator` or use `CallableAnnotator` / `SwiftIGAnnotator`
+- **Tool:** subtype `AbstractAnnotator` or use `CallableAnnotator` / `SwiftIGAnnotator` / `VdjAssignAnnotator`
 - **Metric:** subtype `AbstractMetric`, implement `evaluate`
 - **Panel:** subtype `AbstractPanel`, implement `load_panel`
 

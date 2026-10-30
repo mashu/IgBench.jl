@@ -18,14 +18,15 @@ end
 function drop_d_from_record(r::CallRecord)
     del = r.d_span
     isempty(del) && return CallRecord(r.sequence_id, r.sequence, r.v_call, "", r.j_call,
-                                      r.v_span, EMPTY_SPAN, r.j_span)
+                                      r.v_span, EMPTY_SPAN, r.j_span, r.c_call, r.c_span)
     seq = r.sequence
     (del.start < 1 || del.stop > length(seq)) &&
         error("d_span $(del.start)-$(del.stop) outside sequence length $(length(seq)) for $(r.sequence_id)")
     newseq = seq[1:del.start - 1] * seq[del.stop + 1:end]
     CallRecord(r.sequence_id, newseq, r.v_call, "", r.j_call,
                span_after_delete(r.v_span, del), EMPTY_SPAN,
-               span_after_delete(r.j_span, del))
+               span_after_delete(r.j_span, del), r.c_call,
+               span_after_delete(r.c_span, del))
 end
 
 """
@@ -113,6 +114,11 @@ panel_species(p::DropDPanel) = panel_species(p.parent)
 panel_report_label(p::DropDPanel) = panel_report_label(p.parent)
 
 function append_drop_d!(out::Vector{AbstractPanel}, p::SimGoldPanel, frac::Float64)
+    push!(out, DropDPanel(p; drop_frac = frac, seed = p.source.seed))
+    nothing
+end
+
+function append_drop_d!(out::Vector{AbstractPanel}, p::GenAIRRPanel, frac::Float64)
     push!(out, DropDPanel(p; drop_frac = frac, seed = p.source.seed))
     nothing
 end

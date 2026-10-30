@@ -3,8 +3,10 @@
 Extensible V(D)J benchmark harness. Use as a **library** from IgFormer (or
 any client) via [`run_suite`](@ref), or standalone via `scripts/run_bench.jl`.
 
-IgBLAST.jl is the only built-in tool package dependency. SwiftIG and IgFormer
-register through [`SwiftIGAnnotator`](@ref) / [`CallableAnnotator`](@ref).
+IgBLAST.jl is the only built-in tool package dependency. SwiftIG, MiXCR,
+vdj-assign, and IgFormer register through [`SwiftIGAnnotator`](@ref) /
+[`MiXCRAnnotator`](@ref) / [`VdjAssignAnnotator`](@ref) /
+[`CallableAnnotator`](@ref).
 
 ## Installation
 
@@ -29,13 +31,13 @@ result = run_suite(suite;
 
 [`AlleleAccuracy`](@ref) (metric name `"allele"`) is the only call score:
 
-1. Empty / `NA` / `.` gold → skip (V, D, and J).
-2. Present gold + empty pred → `0`.
-3. Full-string match → `1`. Else comma-split (slash is part of an IMGT dual
-   name); any matching token → `1 / n_pred`.
+1. Empty / `NA` / `.` on **both** sides → `1` (correct no-call).
+2. Empty gold + pred call → `0`; empty pred + gold call → `0`.
+3. Else comma-split into sets (slash is part of an IMGT dual name); score =
+   Jaccard `|P ∩ G| / |P ∪ G|`.
 
 Segmentation (independent of allele): [`SpanIoU`](@ref), [`SpanExact`](@ref),
-[`SpanStart`](@ref), [`SpanStop`](@ref). Empty gold span skipped; missing pred
+[`SpanStart`](@ref), [`SpanEnd`](@ref). Empty gold span skipped; missing pred
 vs present gold = 0.
 
 [`default_metrics`](@ref) is allele + those four span metrics.

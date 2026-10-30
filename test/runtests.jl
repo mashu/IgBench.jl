@@ -20,7 +20,11 @@ const JFA = joinpath(FIX, "J.fasta")
           "IGHV1-69*01/IGHV1-69D*01"
     @test allele_score("A", "A") == 1
     @test allele_score("A,B", "A") ≈ 1 / 2
+    @test allele_score("A", "A,B") ≈ 1 / 2
+    @test allele_score("B", "A,B") ≈ 1 / 2
+    @test allele_score("A,B", "B,A") == 1
     @test allele_score("A,B,C", "A") ≈ 1 / 3
+    @test allele_score("A,C", "A,B") ≈ 1 / 3
     @test allele_score("C", "A") == 0
     @test allele_score("A/B", "A") == 0
     @test allele_score("A/B", "A/B") == 1
@@ -33,8 +37,8 @@ const JFA = joinpath(FIX, "J.fasta")
                        "IGHV1-69*01/IGHV1-69D*01") == 1
     @test call_field_empty("") && call_field_empty("NA") && call_field_empty(".")
     names = metric_name.(default_metrics())
-    @test names == ["allele", "call_present", "call_extra", "span_iou", "span_exact", "span_start",
-                    "span_stop", "span_present"]
+    @test names == ["allele", "call_present", "call_extra", "span_iou", "span_start",
+                    "span_end", "span_present"]
 end
 
 @testset "spans" begin
@@ -46,6 +50,7 @@ end
     @test span_iou(pred, gold) ≈ 284 / 288
     @test span_exact(pred, gold) == 0
     @test span_start(pred, gold) == 0
+    @test span_end(pred, gold) == 1
     @test span_stop(pred, gold) == 1
     @test span_exact(EMPTY_SPAN, gold) == 0
     @test isnan(span_exact(pred, EMPTY_SPAN))
@@ -62,7 +67,15 @@ end
     @test length(back) == 2
     @test back[1].v_call == "V1*01"
     @test back[1].v_span == Span(1, 2)
+    @test back[1].c_call == ""
     @test back[2].d_call == ""
+    with_c = [CallRecord("s3", "ACGTACGT", "V", "", "J", Span(1, 2), EMPTY_SPAN, Span(3, 4),
+                         "IGHG2*08", Span(5, 8))]
+    write_airr_calls(path, with_c)
+    restored = read_airr_calls(path)
+    @test restored[1].c_call == "IGHG2*08"
+    @test restored[1].c_span == Span(5, 8)
+    @test restored[1].sequence[5:8] == "ACGT"
 end
 
 @testset "joined calls tsv" begin
@@ -158,7 +171,7 @@ end
     st = evaluate(SpanStart(), pred_span, gold_span)
     @test st.v == 0.0
     @test st.d == 0.5
-    sp = evaluate(SpanStop(), pred_span, gold_span)
+    sp = evaluate(SpanEnd(), pred_span, gold_span)
     @test sp.v == 0.5
     cp = evaluate(CallPresent(), pred2, gold2)
     @test cp.v == 1.0 && cp.v_n == 1
@@ -246,7 +259,8 @@ end
                        store, step = 42, tags = (; epoch = 1))
     @test result.step == 42
     @test any(r -> r["metric"] == "allele" && r["v"] == 1.0, result.metrics)
-    @test any(r -> r["metric"] == "span_exact", result.metrics)
+    @test any(r -> r["metric"] == "span_start", result.metrics)
+    @test !any(r -> r["metric"] == "span_exact", result.metrics)
     @test isfile(joinpath(outdir, "metrics.jsonl"))
     @test isfile(joinpath(outdir, "metrics.json"))
     @test isfile(joinpath(outdir, "metrics.tsv"))
@@ -455,6 +469,114 @@ end
     @test_throws ErrorException annotate(a, ["ACGT"], ["1"], GermlinePaths(; v = VFA, d = DFA, j = JFA))
 end
 
+@testset "MiXCRAnnotator missing binary / license" begin
+    a = MiXCRAnnotator(; bin = "/nonexistent/mixcr_bin_xyz",
+                       library = "/nonexistent/lib.json.gz")
+    @test_throws ErrorException annotate(a, ["ACGT"], ["1"], GermlinePaths(; v = VFA, d = DFA, j = JFA))
+    @test_throws ErrorException MiXCRAnnotator(; library = "")
+    @test IgBench.mixcr_library_name("/tmp/rhesus_monkey-IGH.json.gz") == "rhesus_monkey-IGH"
+    @test IgBench.mixcr_library_name("rhesus_monkey-IGH") == "rhesus_monkey-IGH"
+    parsed = [CallRecord("read.0", "AAAA", "V1", "", "J1", Span(1, 2), EMPTY_SPAN, Span(3, 4),
+                         "IGHM*01", Span(5, 6)),
+              CallRecord("read.1", "CCCC", "", "", "")]
+    remapped = IgBench.remap_mixcr_records(parsed, ["idA", "idB"], ["AAAA", "CCCC"])
+    @test remapped[1].sequence_id == "idA"
+    @test remapped[1].v_call == "V1"
+    @test remapped[1].j_call == "J1"
+    @test remapped[1].c_call == "IGHM*01"
+    @test remapped[1].c_span == Span(5, 6)
+    @test remapped[2].sequence_id == "idB"
+    @test remapped[2].v_call == ""
+end
+
+@testset "VdjAssignAnnotator" begin
+    missing = VdjAssignAnnotator(; bin = "/nonexistent/vdj-assign_xyz")
+    @test tool_name(missing) == "vdj-assign"
+    @test_throws ErrorException annotate(missing, ["ACGT"], ["1"],
+                                         GermlinePaths(; v = VFA, d = DFA, j = JFA))
+    @test_throws ErrorException VdjAssignAnnotator(; threads = -1)
+    @test_throws ErrorException VdjAssignAnnotator(; extra_args = ["--profile", "r"])
+    recipe = tool_recipe(missing;
+                         query = "/tmp/query.fasta",
+                         out = "/tmp/calls.tsv",
+                         germline = GermlinePaths(; v = "/v.fa", d = "/d.fa", j = "/j.fa"))
+    @test recipe["threads"] == 8
+    timed = recipe["timed"][1]
+    @test occursin("--v /v.fa", timed)
+    @test occursin("--d /d.fa", timed)
+    @test occursin("--j /j.fa", timed)
+    @test occursin("--profile truth", timed)
+    @test occursin("--threads 8", timed)
+    @test occursin("> /tmp/calls.tsv", timed)
+    no_d = tool_recipe(VdjAssignAnnotator(; bin = missing.bin, profile = "r", threads = 1);
+                       germline = GermlinePaths(; v = "/v.fa", j = "/j.fa"))
+    @test occursin("--profile r", no_d["timed"][1])
+    @test !occursin("--d", no_d["timed"][1])
+
+    # AIRR columns vdj-assign writes are the ones the scorer reads.
+    airr = joinpath(tempdir(), "igbench_vdj_assign_columns.tsv")
+    open(airr, "w") do io
+        println(io, join((
+            "sequence_id", "sequence", "rev_comp",
+            "v_call", "v_score", "v_identity", "v_support", "v_cigar",
+            "v_sequence_start", "v_sequence_end",
+            "d_call", "d_sequence_start", "d_sequence_end",
+            "j_call", "j_sequence_start", "j_sequence_end",
+        ), '\t'))
+        println(io, join((
+            "read1", "ACGTACGT", "F",
+            "IGHV1-1*01,IGHV1-1*02", "10", "1.0", "", "8=",
+            "1", "4",
+            "IGHD1-1*01", "5", "6",
+            "IGHJ1*01", "7", "8",
+        ), '\t'))
+    end
+    parsed = read_airr_calls(airr)
+    aligned = IgBench.align_vdj_records(parsed, ["read1", "missing"], ["ACGTACGT", "TTTT"])
+    @test aligned[1].v_call == "IGHV1-1*01,IGHV1-1*02"
+    @test aligned[1].v_span == Span(1, 4)
+    @test aligned[1].d_span == Span(5, 6)
+    @test aligned[1].j_call == "IGHJ1*01"
+    @test aligned[1].sequence == "ACGTACGT"
+    @test aligned[2].sequence_id == "missing"
+    @test aligned[2].v_call == ""
+    @test allele_score(aligned[1].v_call, "IGHV1-1*01") ≈ 0.5
+
+    bin = let
+        raw = strip(get(ENV, "VDJ_ASSIGN_BIN", ""))
+        if !isempty(raw) && isfile(raw)
+            raw
+        else
+            found = Sys.which("vdj-assign")
+            if !isnothing(found)
+                found
+            else
+                local_build = joinpath(homedir(), "Downloads", "vdj_assign (1)", "vdj_assign",
+                                       "target", "release", "vdj-assign")
+                isfile(local_build) ? local_build : ""
+            end
+        end
+    end
+    if !isempty(bin)
+        vseq = readlines(VFA)[2]
+        dseq = readlines(DFA)[2]
+        jseq = readlines(JFA)[2]
+        query = vseq * "ACGT" * dseq * "TT" * jseq
+        tool = VdjAssignAnnotator(; bin, threads = 1, profile = "truth")
+        rows, timing = annotate_timed(tool, [query], ["q1"],
+                                      GermlinePaths(; v = VFA, d = DFA, j = JFA),
+                                      TimingSpec())
+        @test length(rows) == 1
+        @test rows[1].sequence_id == "q1"
+        @test rows[1].sequence == query
+        @test !isempty(rows[1].v_call)
+        @test timing.tool == "vdj-assign"
+        @test timing.n_sequences == 1
+        @test timing.wall_s > 0
+        @test timing.seq_per_s ≈ 1 / timing.wall_s
+    end
+end
+
 @testset "IgBLASTAnnotator extension" begin
     if isnothing(Base.locate_package(IgBench.IGBLAST_PKG)) &&
        !IgBench.igblast_extension_ready()
@@ -476,6 +598,35 @@ end
     @test d1.sequences == d2.sequences
     @test d1.ids == d2.ids
     @test !isnothing(d1.gold) && d1.gold == d2.gold
+    @test d1.meta["has_gold"] == true
+end
+
+@testset "PanelCache no-gold AIRR stays agreement-only" begin
+    gp = GermlinePaths(; v = VFA, d = DFA, j = JFA)
+    airr_path = joinpath(tempdir(), "igbench_nogo_cache.airr.tsv")
+    write_airr_calls(airr_path, [
+        CallRecord("s1", "ACGT", "Va*01", "Da*01", "Ja*01"),
+    ])
+    src = AirrSource(; id = "real_cache", db_label = "fix", path = airr_path,
+                     germline = gp, species = "sp", label = "Real",
+                     use_gold = false, max_rows = 1)
+    panel = AirrPanel(src)
+    cache = PanelCache(mktempdir())
+    d1 = load_panel_cached(panel, cache)
+    d2 = load_panel_cached(panel, cache)
+    @test isnothing(d1.gold) && isnothing(d2.gold)
+    @test d1.meta["has_gold"] == false
+    echo = CallableAnnotator("echo") do seqs, ids, germline
+        CallRecord[CallRecord(ids[i], seqs[i], "Va", "", "Ja") for i in eachindex(ids)]
+    end
+    other = CallableAnnotator("other") do seqs, ids, germline
+        CallRecord[CallRecord(ids[i], seqs[i], "Vb", "", "Jb") for i in eachindex(ids)]
+    end
+    suite = suite_from_manifest(DatasetManifest("real_cache"; sim = SimSource[],
+                                                airr = [src]),
+                                [echo, other]; timing = TimingSpec(repeats = 0))
+    result = run_suite(suite; mode = FullReportMode(), store = nothing, cache)
+    @test !any(r -> String(r["ref"]) in (":gold", ":sim", "sim"), result.metrics)
 end
 
 @testset "drop D ablation" begin
@@ -611,9 +762,9 @@ end
     gold_row = rows[3]
     igb_row = rows[4]
     swig_row = rows[5]
-    @test gold_row["stop"] == 8
-    @test igb_row["stop"] == 8
-    @test swig_row["stop"] == 10
+    @test gold_row["end"] == 8
+    @test igb_row["end"] == 8
+    @test swig_row["end"] == 10
     @test gold_row["start"] == 1
     @test igb_row["start"] == 2
     @test swig_row["start"] == 1
@@ -635,7 +786,7 @@ end
 
     cells = span_gallery(igb, gold, gp, "p", "tool"; n_sample = 10, rng = MersenneTwister(2))
     @test length(cells) == 9
-    @test any(c -> c["kind"] == "stop" && c["locus"] == "v" && c["n_disagree"] == 0, cells)
+    @test any(c -> c["kind"] == "end" && c["locus"] == "v" && c["n_disagree"] == 0, cells)
 
     joint = span_gallery(preds, gold, gp, "p"; n_sample = 10, rng = MersenneTwister(3),
                          tool_order = ["igblast", "swig"])
@@ -687,13 +838,13 @@ end
     jids = [r["id"] for r in swig_better["samples"][1]["msa"]["rows"]]
     @test jids == ["query", "germline", "sim", "igblast", "swig"]
 
-    stop_cell = only(filter(c -> c["locus"] == "v" && c["kind"] == "stop", joint))
+    end_cell = only(filter(c -> c["locus"] == "v" && c["kind"] == "end", joint))
     igb_better = only(filter(c -> c["winner"] == "igblast" && c["loser"] == "swig",
-                             stop_cell["contrasts"]))
+                             end_cell["contrasts"]))
     @test igb_better["n"] == 1
     @test igb_better["n_exact"] == 1
     @test !isempty(igb_better["samples"])
-    @test occursin("Δstop", igb_better["peak"])
+    @test occursin("Δend", igb_better["peak"])
     @test length(igb_better["loser_reads"]) == 1
     @test igb_better["loser_reads"][1]["delta"] == 2
     @test igb_better["loser_reads"][1]["winner_delta"] == 0
@@ -724,4 +875,138 @@ end
     lean_start = only(filter(c -> c["locus"] == "v" && c["kind"] == "start", lean))
     @test lean_start["closer"]["win"][2][1] == 1.0
     @test all(c -> isempty(c["samples"]) && isempty(c["loser_reads"]), lean_start["contrasts"])
+end
+
+@testset "constant region" begin
+    @test IgBench.constant_record_kind("IGH", "CH1") === :exon
+    @test IgBench.constant_record_kind("IGH", "CH3-CHS") === :exon
+    @test IgBench.constant_record_kind("IGH", "H-CH2") === :exon
+    @test IgBench.constant_record_kind("IGH", "M1") === :skip
+    @test IgBench.constant_record_kind("IGH", "M") === :skip
+    @test IgBench.constant_record_kind("IGH", "C-REGION") === :direct
+    @test IgBench.constant_allele_name("IGHD*01") == "IGH-D*01"
+    @test IgBench.constant_allele_name("IGHG2*08") == "IGHG2*08"
+
+    path = joinpath(tempdir(), "igbench_ighc.fasta")
+    open(path, "w") do io
+        println(io, ">x|IGHG2*01|Macaca mulatta|F|CH1|1..6|6 nt|1")
+        println(io, "GCCTCC")
+        println(io, ">x|IGHG2*01|Macaca mulatta|F|M1|7..10|4 nt|1")
+        println(io, "AAAA")
+        println(io, ">x|IGHG2*01|Macaca mulatta|F|CH2|11..14|4 nt|1")
+        println(io, "TTTT")
+        println(io, ">x|IGHM*01|Macaca mulatta|F|CH1|1..4|4 nt|1")
+        println(io, "GGGA")
+        println(io, ">x|IGHG2*01|Macaca mulatta|F|CH1|1..8|8 nt|1")
+        println(io, "GCCTCCAC")
+    end
+    alleles = load_constant_alleles(path)
+    by = Dict(a.name => a.sequence for a in alleles)
+    @test by["IGHG2*01"] == "GCCTCCACTTTT"  # longer CH1, membrane dropped, CH2 kept
+    @test by["IGHM*01"] == "GGGA"
+    @test !occursin("__c=", SimGoldPanel(
+        SimSource(; id = "toy", germline = GermlinePaths(; v = VFA, d = DFA, j = JFA),
+                  species = "toy", n = 2, seed = 1), :all).id)
+
+    lib = ConstantLibrary(alleles; include_c = 1.0, whole_flank = 1.0, instrument_p = 0.0)
+    seq = "AAAA" * "GGGG" * "TTTTTT"
+    placed = place_constant(seq, Span(5, 8), lib, MersenneTwister(1))
+    @test placed.allele in ("IGHG2*01", "IGHM*01")
+    allele = by[placed.allele]
+    n_c = min(6, length(allele))
+    @test placed.sequence == "AAAAGGGG" * allele[1:n_c] * "TTTTTT"[n_c + 1:end]
+    @test placed.span == Span(9, 8 + n_c)
+    @test 1 <= n_c <= 6
+
+    absent = place_constant(seq, Span(5, 8),
+                            ConstantLibrary(alleles; include_c = 0.0), MersenneTwister(1))
+    @test absent.sequence == seq
+    @test isempty(absent.span)
+    @test absent.allele == ""
+
+    short_lib = ConstantLibrary([ConstantAllele("IGHG2*08", "C"^40)];
+                                include_c = 1.0, whole_flank = 0.0, instrument_p = 0.0)
+    lengths = Int[]
+    rng = MersenneTwister(2)
+    for _ in 1:400
+        hit = place_constant(seq, Span(5, 8), short_lib, rng)
+        push!(lengths, length(hit.span))
+    end
+    @test minimum(lengths) <= 2          # a short tract is not discarded
+    @test maximum(lengths) == 6          # and the flank can be filled
+    @test any(l -> 0 < l < 6, lengths)
+
+    src = SimSource(; id = "toy_c", db_label = "fix",
+                    germline = GermlinePaths(; v = VFA, d = DFA, j = JFA),
+                    species = "toy", n = 12, seed = 3, constant = lib)
+    panel = SimGoldPanel(src, :all)
+    @test endswith(panel.id, "__c=2")
+    data = load_panel(panel)
+    @test data.meta["constant_alleles"] == 2
+    @test data.meta["c_whole_flank"] == 1.0
+    n_with_c = count(g -> !isempty(g.c_span), data.gold)
+    @test n_with_c == 12
+    for (i, g) in enumerate(data.gold)
+        @test g.sequence == data.sequences[i]
+        @test g.c_span.start == g.j_span.stop + 1
+        @test g.sequence[g.c_span.start:g.c_span.stop] == by[g.c_call][1:length(g.c_span)]
+    end
+end
+
+function genairr_python_ok()
+    py = IgBench.default_genairr_python()
+    script = IgBench.default_genairr_script()
+    isfile(script) || return false
+    try
+        success(`$py -c "import GenAIRR"`)
+    catch
+        false
+    end
+end
+
+if genairr_python_ok()
+    @testset "GenAIRRPanel" begin
+        gdir = mktempdir()
+        src = GenAIRRSource(; id = "ga_toy", config = "rhesus_igh",
+                            germline_dir = gdir, n = 6, seed = 2,
+                            shm_rate = GENAIRR_SHM_IGM, indel_p = 0.0,
+                            label = "IgM")
+        panel = GenAIRRPanel(src)
+        @test occursin("assign=genairr_rhesus_igh", panel.id)
+        @test occursin("sim=all", panel.id)
+        data = load_panel(panel)
+        @test length(data.sequences) == 6
+        @test !isnothing(data.gold)
+        @test data.meta["kind"] == "genairr"
+        @test data.meta["label"] == "IgM"
+        @test isfile(data.germline.v) && isfile(data.germline.j)
+        @test all(g -> !isempty(g.v_span), data.gold)
+        @test all(g -> !isempty(g.j_span), data.gold)
+        names = germline_allele_names(data.germline)
+        for g in data.gold
+            for tok in parse_allele_calls(g.v_call)
+                @test tok in names
+            end
+        end
+        man = DatasetManifest("ga"; genairr = [src], sim = SimSource[], airr = AirrSource[])
+        @test length(suite_from_manifest(man, AbstractAnnotator[]).panels) == 1
+        cache = PanelCache(mktempdir())
+        paths = IgBench.cache_paths(cache, panel.id)
+        mkpath(cache.root)
+        write_airr_calls(paths.airr, data.gold)
+        open(paths.meta, "w") do io
+            JSON.print(io, data.meta, 2)
+        end
+        tool = FakeAnnotator("perfect"; gold = data.gold)
+        suite = BenchSuite("ga";
+                           panels = [panel],
+                           tools = [tool],
+                           compares = [CompareSpec("perfect", "sim")],
+                           timing = TimingSpec(warmup = 0, repeats = 0))
+        result = run_suite(suite; mode = FullReportMode(timing_warmup = 0, timing_repeats = 0),
+                           store = DirectoryRunStore(mktempdir()), cache)
+        @test any(r -> r["metric"] == "allele" && r["v"] == 1.0, result.metrics)
+    end
+else
+    @info "Skipping GenAIRRPanel tests (python GenAIRR not importable)"
 end

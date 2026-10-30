@@ -61,6 +61,26 @@
       font-size: 0.92em;
       color: #3f3f46;
     }
+    .cmd-block {
+      margin: 1.25rem 0 0;
+      padding-top: 1rem;
+      border-top: 1px solid var(--line);
+    }
+    .cmd-block h3 {
+      margin: 0 0 0.35rem;
+      font-size: 1rem;
+      font-weight: 650;
+    }
+    .cmd-pre {
+      margin: 0.35rem 0 0.85rem;
+      padding: 0.75rem 0.9rem;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      overflow-x: auto;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
     .hero-top {
       display: flex;
       justify-content: space-between;
@@ -131,6 +151,36 @@
       color: var(--muted);
       text-transform: uppercase;
       letter-spacing: 0.06em;
+    }
+    .methods-pick {
+      flex: 1 1 100%;
+    }
+    .method-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 0.85rem;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    .method-list label {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 13px;
+      color: var(--fg);
+      cursor: pointer;
+      user-select: none;
+    }
+    .method-list input {
+      margin: 0;
+      accent-color: #111111;
+    }
+    .method-list i {
+      display: inline-block;
+      width: 0.55rem;
+      height: 0.55rem;
+      border-radius: 50%;
+      flex: 0 0 auto;
     }
     .panel-tools {
       display: flex;
@@ -376,6 +426,36 @@
       margin: 0.35rem 0 0;
       min-height: 1.2em;
     }
+    .curve-block {
+      padding-top: 1.35rem;
+    }
+    .curve-block h3 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 650;
+    }
+    .curve-block .blurb {
+      margin: 0.3rem 0 0.65rem;
+      color: var(--muted);
+      font-size: 13.5px;
+      max-width: 42rem;
+    }
+    .curve-block .toggles { margin: 0 0 0.65rem; }
+    .speed-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.35rem;
+      margin: 0.5rem 0 0;
+    }
+    .speed-grid > div { min-width: 0; }
+    .speed-grid .chart { max-width: 100%; }
+    .speed-grid .lab {
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 0.25rem;
+    }
     .offset-grid {
       display: grid;
       gap: 1.35rem;
@@ -426,6 +506,7 @@
     }
     @media (max-width: 800px) {
       .offset-grid { grid-template-columns: 1fr; }
+      .speed-grid { grid-template-columns: 1fr; }
     }
     .aln-legend {
       display: flex;

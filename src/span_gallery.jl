@@ -1,4 +1,4 @@
-# span_gallery.jl — Sample start/stop disagreements onto a shared MSA.
+# span_gallery.jl — Sample start/end disagreements onto a shared MSA.
 
 const SPAN_SAMPLE_N = 10
 
@@ -11,14 +11,16 @@ record_call(r::CallRecord, ::Val{:d}) = r.d_call
 record_call(r::CallRecord, ::Val{:j}) = r.j_call
 
 kind_score(::Val{:start}, pred::Span, gold::Span) = span_start(pred, gold)
-kind_score(::Val{:stop}, pred::Span, gold::Span) = span_stop(pred, gold)
+kind_score(::Val{:end}, pred::Span, gold::Span) = span_end(pred, gold)
+kind_score(::Val{:stop}, pred::Span, gold::Span) = span_end(pred, gold)
 kind_score(::Val{:iou}, pred::Span, gold::Span) = span_iou(pred, gold)
 
 locus_key(::Val{:v}) = "v"
 locus_key(::Val{:d}) = "d"
 locus_key(::Val{:j}) = "j"
 kind_key(::Val{:start}) = "start"
-kind_key(::Val{:stop}) = "stop"
+kind_key(::Val{:end}) = "end"
+kind_key(::Val{:stop}) = "end"
 kind_key(::Val{:iou}) = "iou"
 
 function kind_mismatch(kind, pred::Span, gold::Span)
@@ -149,11 +151,13 @@ function tool_family(name::AbstractString)
     n = lowercase(String(name))
     startswith(n, "igblast") && return "igblast"
     startswith(n, "swig") && return "swig"
+    startswith(n, "mixcr") && return "mixcr"
     n
 end
 
 span_coord(::Val{:start}, sp::Span) = isempty(sp) ? nothing : sp.start
-span_coord(::Val{:stop}, sp::Span) = isempty(sp) ? nothing : sp.stop
+span_coord(::Val{:end}, sp::Span) = isempty(sp) ? nothing : sp.stop
+span_coord(::Val{:stop}, sp::Span) = span_coord(Val(:end), sp)
 span_coord(::Val{:iou}, sp::Span) = isempty(sp) ? nothing : (sp.start, sp.stop)
 
 function span_delta(::Val{:start}, pred::Span, gold::Span)
@@ -161,10 +165,11 @@ function span_delta(::Val{:start}, pred::Span, gold::Span)
     pred.start - gold.start
 end
 
-function span_delta(::Val{:stop}, pred::Span, gold::Span)
+function span_delta(::Val{:end}, pred::Span, gold::Span)
     (isempty(pred) || isempty(gold)) && return nothing
     pred.stop - gold.stop
 end
+span_delta(::Val{:stop}, pred::Span, gold::Span) = span_delta(Val(:end), pred, gold)
 
 function span_nt(seq::AbstractString, sp::Span)
     isempty(sp) && return ""
@@ -240,10 +245,11 @@ function contrast_sample_ok(n_win, n_scored, rank)
 end
 
 offset_bin_key(::Val{:start}, pred::Span, gold::Span) = delta_bin_key(span_delta(Val(:start), pred, gold))
-offset_bin_key(::Val{:stop}, pred::Span, gold::Span) = delta_bin_key(span_delta(Val(:stop), pred, gold))
+offset_bin_key(::Val{:end}, pred::Span, gold::Span) = delta_bin_key(span_delta(Val(:end), pred, gold))
+offset_bin_key(::Val{:stop}, pred::Span, gold::Span) = offset_bin_key(Val(:end), pred, gold)
 function offset_bin_key(::Val{:iou}, pred::Span, gold::Span)
     delta_bin_key(span_delta(Val(:start), pred, gold)) * "," *
-        delta_bin_key(span_delta(Val(:stop), pred, gold))
+        delta_bin_key(span_delta(Val(:end), pred, gold))
 end
 
 delta_bin_key(::Nothing) = "miss"
@@ -252,13 +258,14 @@ delta_bin_key(d::Integer) = string(d)
 function format_bin_label(::Val{:start}, key::AbstractString)
     key == "miss" ? "missing start" : "Δstart $(signed_delta(key))"
 end
-function format_bin_label(::Val{:stop}, key::AbstractString)
-    key == "miss" ? "missing stop" : "Δstop $(signed_delta(key))"
+function format_bin_label(::Val{:end}, key::AbstractString)
+    key == "miss" ? "missing end" : "Δend $(signed_delta(key))"
 end
+format_bin_label(::Val{:stop}, key::AbstractString) = format_bin_label(Val(:end), key)
 function format_bin_label(::Val{:iou}, key::AbstractString)
     parts = split(String(key), ',')
     length(parts) == 2 || return String(key)
-    "Δstart $(signed_delta(parts[1])), Δstop $(signed_delta(parts[2]))"
+    "Δstart $(signed_delta(parts[1])), Δend $(signed_delta(parts[2]))"
 end
 
 function signed_delta(s::AbstractString)
@@ -406,7 +413,7 @@ function contrast_offsets(preds, gold, names, ixs, locus)
         for t in names
             pspan = record_span(preds[t][i], locus)
             ds = span_delta(Val(:start), pspan, gspan)
-            dp = span_delta(Val(:stop), pspan, gspan)
+            dp = span_delta(Val(:end), pspan, gspan)
             if isnothing(ds)
                 miss_start[t] += 1
             else
@@ -421,7 +428,7 @@ function contrast_offsets(preds, gold, names, ixs, locus)
     end
     Dict{String,Any}(t => Dict{String,Any}(
         "start" => compact_offset_hist(dstart[t], miss_start[t]),
-        "stop" => compact_offset_hist(dstop[t], miss_stop[t]),
+        "end" => compact_offset_hist(dstop[t], miss_stop[t]),
     ) for t in names)
 end
 
@@ -457,7 +464,7 @@ function sample_record(gold::CallRecord, focus::AbstractString, pred::CallRecord
         "pred_span" => isempty(pspan) ? Int[] : Int[pspan.start, pspan.stop],
         "tool_spans" => tool_spans,
         "delta_start" => (isempty(pspan) || isempty(gspan)) ? nothing : pspan.start - gspan.start,
-        "delta_stop" => (isempty(pspan) || isempty(gspan)) ? nothing : pspan.stop - gspan.stop,
+        "delta_end" => (isempty(pspan) || isempty(gspan)) ? nothing : pspan.stop - gspan.stop,
         "iou" => isnan(iou) ? nothing : iou,
         "gold_gl_seq" => gseq,
         "pred_gl_seq" => isempty(pseq) ? gseq : pseq,
@@ -471,10 +478,10 @@ end
 One gallery cell: disagreement rate + up to `n_sample` aligned examples.
 
 `rate` is mean `(1 - score)` over scored gold spans (mismatch fraction for
-start/stop; mean IoU shortfall for `iou`). `unique_rate` / `shared_rate` split
+start/end; mean IoU shortfall for `iou`). `unique_rate` / `shared_rate` split
 mismatches into tool-only vs same-wrong-coordinate as the other family
 (IgBLAST vs SWIG). Per-tool cells still include IoU; joint gallery cells are
-start/stop only and carry a pairwise closer matrix.
+start/end only and carry a pairwise closer matrix.
 """
 function span_gallery_cell(pred::AbstractVector{CallRecord},
                            gold::AbstractVector{CallRecord},
@@ -521,7 +528,7 @@ function span_gallery_cell(preds::AbstractDict{<:AbstractString,<:AbstractVector
         for t in names
             pspan = record_span(preds[t][i], locus)
             ds = span_delta(Val(:start), pspan, gspan)
-            dp = span_delta(Val(:stop), pspan, gspan)
+            dp = span_delta(Val(:end), pspan, gspan)
             if isnothing(ds)
                 miss_start[t] += 1
             else
@@ -564,7 +571,7 @@ function span_gallery_cell(preds::AbstractDict{<:AbstractString,<:AbstractVector
     for t in names
         offsets[t] = Dict{String,Any}(
             "start" => compact_offset_hist(dstart[t], miss_start[t]),
-            "stop" => compact_offset_hist(dstop[t], miss_stop[t]),
+            "end" => compact_offset_hist(dstop[t], miss_stop[t]),
         )
     end
     Dict{String,Any}(
@@ -609,7 +616,7 @@ function span_gallery(preds::AbstractDict{<:AbstractString,<:AbstractVector{Call
     idx = germline_sequence_index(gp)
     cells = Dict{String,Any}[]
     for locus in (Val(:v), Val(:d), Val(:j))
-        for kind in (Val(:start), Val(:stop), Val(:iou))
+        for kind in (Val(:start), Val(:end), Val(:iou))
             push!(cells, span_gallery_cell(preds, gold, idx, panel, tool, locus, kind;
                                            n_sample, rng, tool_order))
         end
@@ -617,7 +624,7 @@ function span_gallery(preds::AbstractDict{<:AbstractString,<:AbstractVector{Call
     cells
 end
 
-"""One cell per locus × start/stop with every tool's rates, closer matrix, and optional MSA samples."""
+"""One cell per locus × start/end with every tool's rates, closer matrix, and optional MSA samples."""
 function span_gallery(preds::AbstractDict{<:AbstractString,<:AbstractVector{CallRecord}},
                       gold::AbstractVector{CallRecord},
                       gp::GermlinePaths,
@@ -630,7 +637,7 @@ function span_gallery(preds::AbstractDict{<:AbstractString,<:AbstractVector{Call
     names = String[String(t) for t in tool_order if haskey(preds, t)]
     cells = Dict{String,Any}[]
     for locus in (Val(:v), Val(:d), Val(:j))
-        for kind in (Val(:start), Val(:stop))
+        for kind in (Val(:start), Val(:end))
             push!(cells, span_gallery_joint_cell(preds, gold, idx, panel, names, locus, kind;
                                                  n_sample, rng, store_samples))
         end
@@ -662,7 +669,7 @@ function span_gallery_joint_cell(preds, gold, idx, panel, names, locus, kind;
         for (ti, t) in enumerate(names)
             pspan = record_span(preds[t][i], locus)
             ds = span_delta(Val(:start), pspan, gspan)
-            dp = span_delta(Val(:stop), pspan, gspan)
+            dp = span_delta(Val(:end), pspan, gspan)
             if isnothing(ds)
                 miss_start[t] += 1
             else
@@ -718,7 +725,7 @@ function span_gallery_joint_cell(preds, gold, idx, panel, names, locus, kind;
     for t in names
         offsets[t] = Dict{String,Any}(
             "start" => compact_offset_hist(dstart[t], miss_start[t]),
-            "stop" => compact_offset_hist(dstop[t], miss_stop[t]),
+            "end" => compact_offset_hist(dstop[t], miss_stop[t]),
         )
         tool_stats[t] = Dict{String,Any}(
             "n_disagree" => n_bad[t],

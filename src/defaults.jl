@@ -47,6 +47,9 @@ function suite_from_manifest(manifest::DatasetManifest,
             push!(panels, SimGoldPanel(src, s))
         end
     end
+    for src in manifest.genairr
+        push!(panels, GenAIRRPanel(src))
+    end
     for src in manifest.airr
         push!(panels, AirrPanel(src))
     end

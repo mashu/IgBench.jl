@@ -2,7 +2,7 @@ mod align;
 mod score;
 
 pub use align::{overlap_align, project_query_span};
-pub use score::{allele_score, call_field_empty, span_exact, span_iou, span_start, span_stop, Span};
+pub use score::{allele_score, call_field_empty, span_exact, span_iou, span_start, span_end, span_stop, Span};
 
 use std::cell::RefCell;
 use std::slice;

@@ -3,7 +3,7 @@
 #
 # Usage:
 #   julia --project=. scripts/run_bench.jl --manifest path/to/manifest.jl \
-#         --mode full|diagnostic --out runs/full/demo [--tools igblast,swiftig]
+#         --mode full|diagnostic --out runs/full/demo [--tools igblast,swiftig,mixcr,vdj-assign]
 
 using IgBench
 using Dates
@@ -46,8 +46,18 @@ function build_tools(names, organism)
             push!(out, IgBLASTAnnotator(; organism_param = organism))
         elseif n == "swiftig"
             push!(out, SwiftIGAnnotator())
+        elseif n == "mixcr"
+            lib = get(ENV, "MIXCR_LIBRARY", "")
+            isempty(strip(lib)) &&
+                error("mixcr tool requires MIXCR_LIBRARY (name or path to .json[.gz])")
+            push!(out, MiXCRAnnotator(; species = organism, library = lib))
+        elseif n == "vdj-assign" || n == "vdj_assign"
+            push!(out, VdjAssignAnnotator(;
+                threads = parse(Int, get(ENV, "IGBENCH_THREADS", "8")),
+                profile = get(ENV, "VDJ_ASSIGN_PROFILE", "truth"),
+            ))
         else
-            error("unknown tool '$n' (built-ins: igblast, swiftig; use library API for CallableAnnotator)")
+            error("unknown tool '$n' (built-ins: igblast, swiftig, mixcr, vdj-assign; use library API for CallableAnnotator)")
         end
     end
     out

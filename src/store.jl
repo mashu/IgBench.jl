@@ -1,6 +1,6 @@
 # store.jl — Dashboard-ready run artifacts (JSON / JSONL / AIRR).
 
-const SCHEMA_VERSION = 14
+const SCHEMA_VERSION = 16
 
 """Persistence backend for a single suite run."""
 abstract type AbstractRunStore end
@@ -98,7 +98,7 @@ function write_predictions!(s::DirectoryRunStore, panel_id::AbstractString,
 end
 
 const METRIC_TSV_COLS = ("panel", "pred", "ref", "metric", "species",
-                         "v", "d", "j", "n", "v_n", "d_n", "j_n")
+                         "v", "d", "j", "c", "n", "v_n", "d_n", "j_n", "c_n")
 const TIMING_TSV_COLS = ("panel", "tool", "species", "wall_s", "n_sequences", "seq_per_s")
 
 tsv_cell(::Nothing) = ""

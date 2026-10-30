@@ -1,8 +1,8 @@
-import type { MetricRow, RunReport } from "./types";
+import { parseCurves, type CurvePoint, type CurveSpec, type MetricRow, type RunReport, type ToolCommand } from "./types";
 import type { RunAccess, PanelReads } from "./run";
 import { loadPanelReads } from "./run";
 import { loadWasm, type WasmApi } from "./wasm";
-import { groupedBars, type BarSeries, type GhostNote } from "./charts";
+import { groupedBars, lineChart, type BarSeries, type GhostNote, type LineSeries } from "./charts";
 import {
   LOCI,
   buildContrast,
@@ -45,9 +45,11 @@ import {
   ensureTip,
   fileTag,
   fillLegend,
+  legendItemsFrom,
   fmtNum,
   fmtScore,
   fmtSec,
+  fmtRate,
   kpiEl,
   mixHex,
   niceMax,
@@ -63,9 +65,16 @@ const TEMPLATE = `
     <h1 id="suite">report</h1>
     <div class="meta" id="meta"></div>
     <div class="panel-tools" id="panel-pick" hidden>
-      <label class="pick">panel
-        <select id="chart-panel"></select>
-      </label>
+      <div class="pick methods-pick">
+        panels
+        <div class="method-list" id="panel-list"></div>
+      </div>
+      <button type="button" class="link" id="panels-all">all panels</button>
+      <div class="pick methods-pick">
+        methods
+        <div class="method-list" id="method-pick"></div>
+      </div>
+      <button type="button" class="link" id="methods-all">all methods</button>
       <button type="button" id="sim-download" disabled>Download sim FASTA</button>
       <button type="button" class="link" id="sim-download-airr" hidden>AIRR</button>
       <button type="button" class="link" id="dl-metrics">Metrics TSV</button>
@@ -74,6 +83,18 @@ const TEMPLATE = `
   </header>
   <main>
     <p class="load-note" id="load-note" hidden></p>
+    <section id="commands-section" class="hero" hidden>
+      <div class="hero-top">
+        <div>
+          <h2>Tool commands</h2>
+          <p class="blurb">Paste-ready bash with absolute paths from this run. Prep is outside the timed window. Put reads in <code>query.fasta</code>, then run prep → timed → post (or download the per-tool <code>.sh</code>).</p>
+        </div>
+        <div class="panel-tools">
+          <button type="button" class="link" id="dl-commands">Download commands.md</button>
+        </div>
+      </div>
+      <div id="commands-list"></div>
+    </section>
     <section id="allele-chart" class="hero" hidden>
       <div class="hero-top">
         <div>
@@ -81,7 +102,7 @@ const TEMPLATE = `
           <p class="blurb" id="allele-blurb"></p>
         </div>
         <div class="panel-tools">
-          <button type="button" class="link chart-svg" data-plot="allele-plot" data-stem="allele">Export SVG</button>
+          <button type="button" class="link chart-svg" data-plot="allele-plot" data-legend="allele-legend" data-stem="allele">Export SVG</button>
         </div>
       </div>
       <div class="chart" id="allele-plot"></div>
@@ -92,10 +113,10 @@ const TEMPLATE = `
       <div class="hero-top">
         <div>
           <h2 id="span-score-title">Position accuracy vs sim</h2>
-          <p class="blurb" id="span-score-blurb">Published span metrics: exact (both ends), start, and stop. Empty sim spans are skipped.</p>
+          <p class="blurb" id="span-score-blurb">Start and end of each V/D/J interval vs sim. Empty sim spans are skipped.</p>
         </div>
         <div class="panel-tools">
-          <button type="button" class="link chart-svg" data-plot="span-score-plot" data-stem="span-vs-sim">Export SVG</button>
+          <button type="button" class="link chart-svg" data-plot="span-score-plot" data-legend="span-score-legend" data-stem="span-vs-sim">Export SVG</button>
         </div>
       </div>
       <div class="chart" id="span-score-plot"></div>
@@ -109,7 +130,7 @@ const TEMPLATE = `
           <p class="blurb" id="agree-blurb">Same 1/n allele score, with a freshly run IgBLAST as the reference instead of sim. Use this on real libraries.</p>
         </div>
         <div class="panel-tools">
-          <button type="button" class="link chart-svg" data-plot="agree-plot" data-stem="allele-vs-igblast">Export SVG</button>
+          <button type="button" class="link chart-svg" data-plot="agree-plot" data-legend="agree-legend" data-stem="allele-vs-igblast">Export SVG</button>
         </div>
       </div>
       <div class="chart" id="agree-plot"></div>
@@ -120,10 +141,10 @@ const TEMPLATE = `
       <div class="hero-top">
         <div>
           <h2 id="span-agree-title">Position agreement vs IgBLAST</h2>
-          <p class="blurb" id="span-agree-blurb">Span exact / start / stop versus IgBLAST on the same reads.</p>
+          <p class="blurb" id="span-agree-blurb">Span start and end versus IgBLAST on the same reads.</p>
         </div>
         <div class="panel-tools">
-          <button type="button" class="link chart-svg" data-plot="span-agree-plot" data-stem="span-vs-igblast">Export SVG</button>
+          <button type="button" class="link chart-svg" data-plot="span-agree-plot" data-legend="span-agree-legend" data-stem="span-vs-igblast">Export SVG</button>
         </div>
       </div>
       <div class="chart" id="span-agree-plot"></div>
@@ -134,11 +155,20 @@ const TEMPLATE = `
       <div class="hero-top">
         <div>
           <h2>Missing and extra allele calls vs sim</h2>
-          <p class="blurb">Missed: sim has a call, the tool does not. Extra: sim has no call, the tool emits one. The hollow bar is how often sim itself has no call (the extra-call denominator). Darker base: also missed by the fewest-miss tool on that locus (the reference). Mid: this tool misses, the reference called an allele that does not hit sim. Brightest cap (number on the slice): this tool misses, the reference is correct vs sim. Click a missed bar for sim lengths. Length FASTA is unique misses only (or all misses when this tool is the reference). Drag or Shift-click a length range.</p>
+          <p class="blurb">
+            <strong>Missed</strong> (top chart): sim named a V/D/J allele, the tool left that locus empty.
+            <strong>Extra</strong> (bottom): sim left it empty, the tool named something.
+            Hollow bars = how often sim itself has no call (extra-call denominator).
+            Each missed bar is split against the <em>best tool on that locus</em> (whichever shown tool has the fewest misses):
+            dark = both empty;
+            mid = this tool empty, best tool called an allele that is not sim’s;
+            bright cap = this tool empty, best tool matches sim (a unique miss).
+            Click a missed bar for sim segment lengths; FASTA is unique misses only (or all misses when you click the best tool). Drag or Shift-click a length range.
+          </p>
         </div>
         <div class="panel-tools">
-          <button type="button" class="link chart-svg" data-plot="miss-call-plot" data-stem="miss-call">Export SVG</button>
-          <button type="button" class="link chart-svg" data-plot="miss-call-extra-plot" data-stem="extra-call">Export SVG</button>
+          <button type="button" class="link chart-svg" data-plot="miss-call-plot" data-legend="miss-call-stack-legend" data-stem="miss-call">Export SVG</button>
+          <button type="button" class="link chart-svg" data-plot="miss-call-extra-plot" data-legend="miss-call-legend" data-stem="extra-call">Export SVG</button>
         </div>
       </div>
       <div class="chart" id="miss-call-plot"></div>
@@ -156,25 +186,44 @@ const TEMPLATE = `
     <section id="timing-chart" class="hero" hidden>
       <div class="hero-top">
         <div>
-          <h2>Wall-clock runtime</h2>
-          <p class="blurb" id="timing-blurb">Wall-clock seconds for the scored annotate pass on this panel.</p>
+          <h2>Runtime and throughput</h2>
+          <p class="blurb" id="timing-blurb">Wall-clock seconds and reads per second for the scored annotate pass.</p>
         </div>
         <div class="panel-tools">
-          <button type="button" class="link chart-svg" data-plot="timing-plot" data-stem="timing">Export SVG</button>
+          <button type="button" class="link chart-svg" data-plot="timing-plot" data-legend="timing-legend" data-stem="timing">Export time SVG</button>
+          <button type="button" class="link chart-svg" data-plot="timing-rate-plot" data-legend="timing-legend" data-stem="throughput">Export reads/s SVG</button>
         </div>
       </div>
       <div class="kpis" id="timing-kpis"></div>
-      <div class="chart" id="timing-plot"></div>
+      <div class="speed-grid">
+        <div>
+          <div class="lab">wall-clock time</div>
+          <div class="chart" id="timing-plot"></div>
+        </div>
+        <div>
+          <div class="lab">reads per second</div>
+          <div class="chart" id="timing-rate-plot"></div>
+        </div>
+      </div>
       <div class="legend" id="timing-legend"></div>
+    </section>
+    <section id="curves-section" class="hero" hidden>
+      <div class="hero-top">
+        <div>
+          <h2>Sensitivity curves</h2>
+          <p class="blurb">One knob at a time, same three methods. Allele accuracy is the mean per-read score: both empty scores 1, a call on either side only scores 0, and a matching allele among several calls scores 1/n.</p>
+        </div>
+      </div>
+      <div id="curves-host"></div>
     </section>
     <section id="miss-span-chart" class="hero" hidden>
       <div class="hero-top">
         <div>
           <h2>Missed spans vs sim</h2>
-          <p class="blurb">Empty predicted interval when sim has that locus. Missing start and missing stop are the same empty span (no <code>sequence_start</code>/<code>end</code>). Percent of sim-present reads.</p>
+          <p class="blurb">Empty predicted interval when sim has that locus. Missing start and missing end are the same empty span (no <code>sequence_start</code>/<code>end</code>). Percent of sim-present reads.</p>
         </div>
         <div class="panel-tools">
-          <button type="button" class="link chart-svg" data-plot="miss-span-plot" data-stem="miss-span">Export SVG</button>
+          <button type="button" class="link chart-svg" data-plot="miss-span-plot" data-legend="miss-span-legend" data-stem="miss-span">Export SVG</button>
         </div>
       </div>
       <div class="chart" id="miss-span-plot"></div>
@@ -185,7 +234,7 @@ const TEMPLATE = `
       <div class="hero-top">
         <div>
           <h2>Span disagreement vs sim</h2>
-          <p class="blurb">V/D/J and start/stop switch this whole section. The heatmap is the same scored reads: each off-diagonal cell is how often the row is closer to sim than the column on that edge (exact is closest). Click a hot cell for offset histograms. Alignments are computed in WASM from AIRR + germline — they are not stored in the report. Diagonal is exact vs sim and is not clickable.</p>
+          <p class="blurb">V/D/J and start/end switch this whole section. The heatmap is the same scored reads: each off-diagonal cell is how often the row is closer to sim than the column on that edge (exact is closest). Click a hot cell for offset histograms. Alignments are computed in WASM from AIRR + germline — they are not stored in the report. Diagonal is exact vs sim and is not clickable.</p>
         </div>
       </div>
       <div class="span-controls">
@@ -201,7 +250,7 @@ const TEMPLATE = `
           <div class="pick">edge</div>
           <div class="toggles" id="span-kind" role="group" aria-label="Edge">
             <button type="button" data-kind="start" aria-pressed="true">start</button>
-            <button type="button" data-kind="stop" aria-pressed="false">stop</button>
+            <button type="button" data-kind="end" aria-pressed="false">end</button>
           </div>
         </div>
       </div>
@@ -230,7 +279,7 @@ const TEMPLATE = `
             <span><i class="b-mis">C</i>mismatch vs germline</span>
             <span><i class="b-ins">A</i>query extra (gap in germline)</span>
             <span><i class="b-del">-</i>gap vs germline</span>
-            <span><i class="b-trim">-</i>outside this row's start–stop</span>
+            <span><i class="b-trim">-</i>outside this row's start–end</span>
           </div>
           <div id="span-pairs"></div>
         </div>
@@ -276,7 +325,17 @@ function isSimRef(ref: unknown): boolean {
 }
 
 function asSimMetrics(rows: MetricRow[]): MetricRow[] {
-  return rows.map((r) => (isSimRef(r.ref) ? { ...r, ref: "sim" } : r));
+  return rows.map((r) => ({
+    ...r,
+    ref: isSimRef(r.ref) ? "sim" : r.ref,
+    metric: r.metric === "span_stop" ? "span_end" : r.metric,
+  }));
+}
+
+function panelRank(label: string): number {
+  if (/igm/i.test(label)) return 0;
+  if (/igg/i.test(label)) return 1;
+  return 2;
 }
 
 function panelLabel(report: RunReport, id: string): string {
@@ -317,15 +376,24 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
 
   const metrics = asSimMetrics(report.metrics);
   const timing = report.timing;
-  const tools = report.tools.length ? report.tools : unique(metrics.map((r) => r.pred));
-  const colors = colorMap(tools);
+  const allTools = report.tools.length ? report.tools : unique(metrics.map((r) => r.pred));
+  const colors = colorMap(allTools);
+  let tools = allTools.slice();
+  let curveSpecs = parseCurves(report.curves);
+  let curvesFetched = curveSpecs.length > 0;
+  let curveLocus: "v" | "d" | "j" = "d";
   const headlineRows = metrics.filter((r) => r.metric === "allele" && r.ref === "sim");
-  const hasSim = (panel: string) =>
-    metrics.some((r) => r.panel === panel && r.ref === "sim");
+  // Prefer panel meta: Real AIRR with use_gold=false must never enter accuracy charts,
+  // even if an older run wrongly wrote ref=sim rows against empty sequence-only gold.
+  const hasSim = (panel: string) => {
+    const meta = report.panels[panel];
+    if (meta && meta.has_gold === false) return false;
+    return metrics.some((r) => r.panel === panel && r.ref === "sim");
+  };
   const agreementRef = (panel: string): string | null => {
     const rows = metrics.filter((r) => r.panel === panel && r.metric === "allele" && r.ref !== "sim");
     if (!rows.length) return null;
-    const prefer = tools.find((t) => t.startsWith("igblast"));
+    const prefer = allTools.find((t) => t.startsWith("igblast"));
     if (prefer && rows.some((r) => r.ref === prefer)) return prefer;
     return rows[0]?.ref ?? null;
   };
@@ -336,10 +404,18 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     const ga = hasSim(a) ? 0 : 1;
     const gb = hasSim(b) ? 0 : 1;
     if (ga !== gb) return ga - gb;
-    return panelLabel(report, a).localeCompare(panelLabel(report, b));
+    const la = panelLabel(report, a);
+    const lb = panelLabel(report, b);
+    const ra = panelRank(la);
+    const rb = panelRank(lb);
+    if (ra !== rb) return ra - rb;
+    return la.localeCompare(lb);
   });
 
-  let chartPanel = panels.find((p) => hasSim(p)) || panels[0] || "";
+  // Accuracy charts only use panels with sim gold. Agreement-only panels (e.g. Real
+  // rhesus AIRR) stay available for timing + tool↔IgBLAST agreement.
+  const simPanels = panels.filter((p) => hasSim(p));
+  let chartPanels = (simPanels.length ? simPanels : panels).slice();
   let locus: Locus = "v";
   let spanKind: Kind = "start";
   let reads: PanelReads | null = null;
@@ -388,23 +464,55 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
   const metricSort = { key: "panel", dir: 1 };
   const timingSort = { key: "panel", dir: 1 };
 
-  if (panels.length) {
+  if (panels.length || allTools.length) {
     $(host, "panel-pick").hidden = false;
-    const sel = $(host, "chart-panel") as HTMLSelectElement;
+    const panelBox = $(host, "panel-list");
     for (const p of panels) {
-      const opt = document.createElement("option");
-      opt.value = p;
-      opt.textContent = panelLabel(report, p);
-      opt.title = p;
-      sel.appendChild(opt);
+      const lab = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = p;
+      box.checked = chartPanels.includes(p);
+      const name = document.createElement("span");
+      const base = panelLabel(report, p);
+      name.textContent = hasSim(p) ? base : `${base} · agreement`;
+      name.title = hasSim(p)
+        ? p
+        : `${p} — no sim gold; tool↔IgBLAST agreement and timing only`;
+      lab.append(box, name);
+      box.addEventListener("change", () => applyPanelPick());
+      panelBox.appendChild(lab);
     }
-    sel.value = chartPanel;
-    sel.addEventListener("change", () => {
-      chartPanel = sel.value;
-      clearSpanPair();
-      missLenTool = missLenLoc = missLenLo = missLenHi = null;
-      reads = null;
-      void refresh();
+    const panelsAll = $(host, "panels-all");
+    if (panels.length < 2) panelsAll.hidden = true;
+    else panelsAll.addEventListener("click", () => {
+      panelBox.querySelectorAll("input[type=checkbox]").forEach((el) => {
+        (el as HTMLInputElement).checked = true;
+      });
+      applyPanelPick();
+    });
+    const methodBox = $(host, "method-pick");
+    for (const t of allTools) {
+      const lab = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = t;
+      box.checked = true;
+      const dot = document.createElement("i");
+      dot.style.background = colors[t] ?? "#00CC96";
+      const name = document.createElement("span");
+      name.textContent = t;
+      lab.append(box, dot, name);
+      box.addEventListener("change", () => applyMethodPick());
+      methodBox.appendChild(lab);
+    }
+    const allBtn = $(host, "methods-all");
+    if (allTools.length < 2) allBtn.hidden = true;
+    else allBtn.addEventListener("click", () => {
+      methodBox.querySelectorAll("input[type=checkbox]").forEach((el) => {
+        (el as HTMLInputElement).checked = true;
+      });
+      applyMethodPick();
     });
   }
 
@@ -438,8 +546,10 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       if (!plotId) return;
       const svg = host.querySelector(`#${plotId} svg`);
       if (!(svg instanceof SVGSVGElement)) return;
-      const tag = fileTag(`${report.suite || "igbench"}_${panelLabel(report, chartPanel)}_${stem}`);
-      downloadSvg(`${tag}.svg`, svg);
+      const legendId = btn.getAttribute("data-legend") || plotId.replace(/-plot$/, "-legend");
+      const legend = legendItemsFrom(host.querySelector(`#${legendId}`));
+      const tag = fileTag(`${report.suite || "igbench"}_${panelFileTag()}_${stem}_${methodFileTag()}`);
+      downloadSvg(`${tag}.svg`, svg, legend);
     });
   });
   const metricCols = ["panel", "pred", "ref", "metric", "species", "v", "d", "j", "n", "v_n", "d_n", "j_n"];
@@ -458,6 +568,20 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
   $(host, "dl-timing").addEventListener("click", () => {
     saveTsv("timing.tsv", timingCols, timing as unknown as Record<string, unknown>[]);
   });
+  const cmdBtn = host.querySelector("#dl-commands");
+  if (cmdBtn) {
+    cmdBtn.addEventListener("click", () => {
+      const local = () => {
+        const md = formatCommandsMarkdown(report.tool_commands ?? []);
+        downloadText("commands.md", md);
+      };
+      if (!access) {
+        local();
+        return;
+      }
+      void access.readBytes("commands.md").then((b) => downloadBytes("commands.md", b), local);
+    });
+  }
   $(host, "dl-metrics-filtered").addEventListener("click", () => {
     const rows = metrics.filter((r) => filterKeys.every((k) => {
       const f = filterState[k];
@@ -474,6 +598,178 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     spanFastaBins = null;
   }
 
+  function methodFileTag(): string {
+    if (!tools.length || tools.length === allTools.length) return "all";
+    return tools.join("_");
+  }
+
+  function panelFileTag(): string {
+    if (!chartPanels.length || chartPanels.length === panels.length) {
+      return chartPanels.length > 1 ? "panels" : (panelLabel(report, airrPanel()) || "panel");
+    }
+    return chartPanels.map((p) => panelLabel(report, p)).join("_");
+  }
+
+  function airrPanel(): string {
+    return chartPanels[0] || "";
+  }
+
+  function panelPhraseFor(ids: readonly string[]): string {
+    if (!ids.length) return "";
+    const labs = ids.map((p) => panelLabel(report, p));
+    if (labs.length === 1) {
+      const p = ids[0]!;
+      return labs[0] && labs[0] !== p ? ` on ${labs[0]}` : "";
+    }
+    return ` on ${labs.join(", ")}`;
+  }
+
+  function panelTint(color: string, i: number, n: number): string {
+    if (n <= 1) return color;
+    if (n === 2) return i === 0 ? mixHex(color, 0, 0.18) : mixHex(color, 255, 0.32);
+    return mixHex(color, 255, Math.min(0.5, i * (0.5 / Math.max(n - 1, 1))));
+  }
+
+  function toolPanelSeries(predTools: string[], which: string[]): { tool: string; panel: string; name: string; color: string }[] {
+    const n = which.length;
+    const out: { tool: string; panel: string; name: string; color: string }[] = [];
+    for (const tool of predTools) {
+      which.forEach((panel, i) => {
+        out.push({
+          tool,
+          panel,
+          name: n > 1 ? `${tool} · ${panelLabel(report, panel)}` : tool,
+          color: panelTint(colors[tool] ?? "#00CC96", i, n),
+        });
+      });
+    }
+    return out;
+  }
+
+  function applyPanelPick(): void {
+    const boxes = [...$(host, "panel-list").querySelectorAll("input[type=checkbox]")] as HTMLInputElement[];
+    const prevAirr = airrPanel();
+    const checked = boxes.filter((b) => b.checked).map((b) => b.value);
+    const next = panels.filter((p) => checked.includes(p));
+    if (!next.length) {
+      const keep = chartPanels[0] ?? panels[0];
+      boxes.forEach((b) => {
+        b.checked = b.value === keep;
+      });
+      chartPanels = keep ? [keep] : [];
+    } else {
+      chartPanels = next;
+    }
+    const airrChanged = airrPanel() !== prevAirr;
+    if (airrChanged) {
+      clearSpanPair();
+      missLenTool = missLenLoc = missLenLo = missLenHi = null;
+      reads = null;
+      void refresh();
+      return;
+    }
+    redrawVisible();
+  }
+
+  function applyMethodPick(): void {
+    const boxes = [...$(host, "method-pick").querySelectorAll("input[type=checkbox]")] as HTMLInputElement[];
+    const checked = boxes.filter((b) => b.checked).map((b) => b.value);
+    const next = allTools.filter((t) => checked.includes(t));
+    if (!next.length) {
+      const keep = tools[0] ?? allTools[0];
+      boxes.forEach((b) => {
+        b.checked = b.value === keep;
+      });
+      tools = keep ? [keep] : [];
+    } else {
+      tools = next;
+    }
+    if (missLenTool && !tools.includes(missLenTool)) {
+      missLenTool = missLenLoc = missLenLo = missLenHi = null;
+    }
+    if ((spanWinner && !tools.includes(spanWinner)) || (spanLoser && !tools.includes(spanLoser))) {
+      clearSpanPair();
+    }
+    redrawVisible();
+  }
+
+  function formatCommandsMarkdown(cmds: ToolCommand[]): string {
+    const lines: string[] = ["# Tool commands (exact options used in this run)", ""];
+    for (const r of cmds) {
+      lines.push(`## ${r.name}`, "");
+      if (r.threads != null) lines.push(`threads: ${r.threads}`, "");
+      if (r.notes) lines.push(r.notes, "");
+      if (r.prep?.length) {
+        lines.push("### Prep (untimed)", "```bash", ...r.prep, "```", "");
+      }
+      lines.push("### Timed", "```bash", ...(r.timed ?? []), "```", "");
+      if (r.post?.length) {
+        lines.push("### Post (outside timed window unless noted)", "```bash", ...r.post, "```", "");
+      }
+      if (r.script) {
+        lines.push("### Full script", "```bash", r.script, "```", "");
+      }
+    }
+    return lines.join("\n");
+  }
+
+  function renderCommands(): void {
+    const section = host.querySelector("#commands-section") as HTMLElement | null;
+    const list = host.querySelector("#commands-list") as HTMLElement | null;
+    if (!section || !list) return;
+    const cmds = (report.tool_commands ?? []).filter((c) => tools.includes(c.name));
+    if (!cmds.length) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    list.replaceChildren();
+    for (const r of cmds) {
+      const block = document.createElement("article");
+      block.className = "cmd-block";
+      const h = document.createElement("h3");
+      h.textContent = r.name + (r.threads != null ? ` · ${r.threads} threads` : "");
+      block.appendChild(h);
+      if (r.notes) {
+        const note = document.createElement("p");
+        note.className = "blurb";
+        note.textContent = r.notes;
+        block.appendChild(note);
+      }
+      const addPre = (label: string, lines: string[] | undefined) => {
+        if (!lines?.length) return;
+        const lab = document.createElement("div");
+        lab.className = "pick";
+        lab.textContent = label;
+        block.appendChild(lab);
+        const pre = document.createElement("pre");
+        pre.className = "cmd-pre";
+        pre.textContent = lines.join("\n");
+        block.appendChild(pre);
+      };
+      addPre("prep (untimed)", r.prep);
+      addPre("timed", r.timed);
+      addPre("post", r.post);
+      const script = (r as ToolCommand & { script?: string }).script;
+      if (script) addPre("full script", [script]);
+      list.appendChild(block);
+    }
+  }
+
+  function redrawVisible(): void {
+    renderCommands();
+    renderAlleleChart();
+    renderAgreementCharts();
+    renderTimingChart();
+    renderCurves();
+    renderHeadline();
+    if (!reads) return;
+    renderMissedCallChart();
+    renderMissedSpanChart();
+    renderCloserHeatmap();
+    showSpanSamples();
+  }
+
   function setLocus(v: Locus) {
     locus = v;
     clearSpanPair();
@@ -485,12 +781,13 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     showSpanSamples();
   }
 
-  function rowsForPanel<T extends { panel: string }>(rows: T[]): T[] {
-    return rows.filter((r) => r.panel === chartPanel);
+  function rowsForPanels<T extends { panel: string }>(rows: T[]): T[] {
+    const set = new Set(chartPanels);
+    return rows.filter((r) => set.has(r.panel));
   }
 
   async function refreshSimDownload() {
-    const meta = report.panels[chartPanel] ?? {};
+    const meta = report.panels[airrPanel()] ?? {};
     const btn = $(host, "sim-download") as HTMLButtonElement;
     const airrBtn = $(host, "sim-download-airr") as HTMLButtonElement;
     const fasta = meta.sim_fasta;
@@ -510,17 +807,25 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     }
   }
 
+  function simChartPanels(): string[] {
+    return chartPanels.filter((p) => hasSim(p));
+  }
+
   function renderAlleleChart() {
-    const rows = rowsForPanel(headlineRows);
-    const n = rows[0]?.n;
-    const species = rows[0]?.species;
-    const plab = chartPanel ? panelLabel(report, chartPanel) : "";
-    $(host, "allele-title").textContent = "Allele accuracy vs sim" + (species ? ` — ${species}` : "");
+    const which = simChartPanels();
+    const rows = headlineRows.filter((r) => which.includes(r.panel));
+    const nVals = unique(rows.map((r) => r.n).filter((v): v is number => typeof v === "number"));
+    const labs = which.map((p) => panelLabel(report, p));
+    $(host, "allele-title").textContent =
+      "Allele accuracy vs sim" + (labs.length ? ` — ${labs.join(", ")}` : "");
     $(host, "allele-blurb").textContent =
       "Mean 1/n allele score × 100" +
-      (plab && plab !== chartPanel ? ` on ${plab}` : "") +
-      (n != null ? `. n = ${n} reads` : "") +
-      " (empty vs empty = correct; a call vs sim no-call = wrong).";
+      panelPhraseFor(which) +
+      (nVals.length === 1 ? `. n = ${nVals[0]} reads` : "") +
+      " (empty vs empty = correct; a call vs sim no-call = wrong)." +
+      (chartPanels.some((p) => !hasSim(p))
+        ? " Agreement-only panels (no sim gold) are omitted here."
+        : "");
     if (!rows.length) {
       $(host, "allele-chart").hidden = true;
       return;
@@ -531,11 +836,12 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       { key: "d" as const, label: "D allele" },
       { key: "j" as const, label: "J allele" },
     ];
-    const series: BarSeries[] = tools.map((tool) => {
-      const row = rows.find((r) => r.pred === tool);
+    const specs = toolPanelSeries(tools, which);
+    const series: BarSeries[] = specs.map((s) => {
+      const row = rows.find((r) => r.pred === s.tool && r.panel === s.panel);
       return {
-        name: tool,
-        color: colors[tool] ?? "#00CC96",
+        name: s.name,
+        color: s.color,
         values: groups.map((g) => {
           const v = row?.[g.key];
           return typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -544,13 +850,14 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     });
     const kpis = $(host, "allele-kpis");
     kpis.replaceChildren();
-    for (const s of series) {
-      if (s.values[0] == null) continue;
-      const row = rows.find((r) => r.pred === s.name);
+    specs.forEach((s, i) => {
+      const v = series[i]?.values[0];
+      if (v == null) return;
+      const row = rows.find((r) => r.pred === s.tool && r.panel === s.panel);
       const nV = row && (row.v_n != null ? row.v_n : row.n);
-      const nLab = nV ? ` · ${Math.round((s.values[0] ?? 0) * nV)} / ${nV}` : "";
-      kpis.appendChild(kpiEl(pct(s.values[0] ?? 0), `${s.name} V${nLab}`));
-    }
+      const nLab = nV ? ` · ${Math.round(v * nV)} / ${nV}` : "";
+      kpis.appendChild(kpiEl(pct(v), `${s.name} V${nLab}`));
+    });
     $(host, "allele-plot").replaceChildren(groupedBars(groups.map((g) => g.label), series, {
       yMax: 1,
       yTitle: "accuracy vs sim",
@@ -576,23 +883,25 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     stemKpi: string,
   ): void {
     const section = $(host, sectionId);
-    if (!rows.length || !predTools.length) {
+    const which = chartPanels.filter((p) => rows.some((r) => r.panel === p));
+    if (!rows.length || !predTools.length || !which.length) {
       section.hidden = true;
       return;
     }
     section.hidden = false;
     $(host, titleId).textContent = title;
-    $(host, blurbId).textContent = blurb;
+    $(host, blurbId).textContent = blurb.replace("PANEL", panelPhraseFor(which));
     const groups = [
       { key: "v" as const, label: "V" },
       { key: "d" as const, label: "D" },
       { key: "j" as const, label: "J" },
     ];
-    const series: BarSeries[] = predTools.map((tool) => {
-      const row = rows.find((r) => r.pred === tool);
+    const specs = toolPanelSeries(predTools, which);
+    const series: BarSeries[] = specs.map((s) => {
+      const row = rows.find((r) => r.pred === s.tool && r.panel === s.panel);
       return {
-        name: tool,
-        color: colors[tool] ?? "#00CC96",
+        name: s.name,
+        color: s.color,
         values: groups.map((g) => {
           const v = row?.[g.key];
           return typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -615,43 +924,56 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     fillLegend($(host, legendId), series);
   }
 
-  function renderSpanScoreChart(ref: string, sectionId: string, plotId: string, legendId: string,
+  function spanEdgeOf(metric: string): "start" | "end" | null {
+    if (metric === "span_start") return "start";
+    if (metric === "span_end" || metric === "span_stop") return "end";
+    return null;
+  }
+
+  function renderSpanScoreChart(sectionId: string, plotId: string, legendId: string,
                                 kpisId: string, titleId: string, blurbId: string,
-                                title: string, blurb: string): void {
-    const want = ["span_exact", "span_start", "span_stop"] as const;
+                                title: string, blurb: string,
+                                keep: (r: MetricRow) => boolean,
+                                vsSim = false): void {
     const section = $(host, sectionId);
-    const rows = rowsForPanel(metrics).filter((r) => r.ref === ref && (want as readonly string[]).includes(r.metric));
-    const predTools = unique(rows.map((r) => r.pred)).filter((t) => t !== ref);
-    if (!rows.length || !predTools.length) {
+    const candidate = vsSim ? simChartPanels() : chartPanels;
+    const rows = metrics.filter((r) => candidate.includes(r.panel) && keep(r) && spanEdgeOf(r.metric));
+    const which = candidate.filter((p) => rows.some((r) => r.panel === p));
+    const predTools = tools.filter((t) => rows.some((r) => r.pred === t && r.ref !== t));
+    if (!rows.length || !predTools.length || !which.length) {
       section.hidden = true;
       return;
     }
     section.hidden = false;
-    $(host, titleId).textContent = title;
-    $(host, blurbId).textContent = blurb;
-    const groups: { metric: (typeof want)[number]; loc: "v" | "d" | "j"; label: string }[] = [];
+    const labs = which.map((p) => panelLabel(report, p));
+    $(host, titleId).textContent = title + (labs.length ? ` — ${labs.join(", ")}` : "");
+    $(host, blurbId).textContent = blurb.replace("PANEL", panelPhraseFor(which)) +
+      (vsSim && chartPanels.some((p) => !hasSim(p))
+        ? " Agreement-only panels (no sim gold) are omitted here."
+        : "");
+    const groups: { loc: "v" | "d" | "j"; edge: "start" | "end"; label: string }[] = [];
     for (const loc of ["v", "d", "j"] as const) {
-      for (const metric of want) {
-        groups.push({ metric, loc, label: `${loc.toUpperCase()} ${metric.replace("span_", "")}` });
+      for (const edge of ["start", "end"] as const) {
+        groups.push({ loc, edge, label: `${loc.toUpperCase()} ${edge}` });
       }
     }
-    const series: BarSeries[] = predTools.map((tool) => ({
-      name: tool,
-      color: colors[tool] ?? "#00CC96",
+    const specs = toolPanelSeries(predTools, which);
+    const series: BarSeries[] = specs.map((s) => ({
+      name: s.name,
+      color: s.color,
       values: groups.map((g) => {
-        const row = rows.find((r) => r.pred === tool && r.metric === g.metric);
+        const row = rows.find((r) => r.pred === s.tool && r.panel === s.panel && spanEdgeOf(r.metric) === g.edge && r.ref !== s.tool);
         const v = row?.[g.loc];
         return typeof v === "number" && Number.isFinite(v) ? v : null;
       }),
     }));
     const kpis = $(host, kpisId);
     kpis.replaceChildren();
-    for (const tool of predTools) {
-      const row = rows.find((r) => r.pred === tool && r.metric === "span_exact");
-      if (row && typeof row.d === "number" && Number.isFinite(row.d)) {
-        kpis.appendChild(kpiEl(pct(row.d), `${tool} D exact`));
-      }
-    }
+    specs.forEach((s, i) => {
+      const vStart = series[i]?.values[0];
+      if (vStart == null) return;
+      kpis.appendChild(kpiEl(pct(vStart), `${s.name} V start`));
+    });
     $(host, plotId).replaceChildren(groupedBars(groups.map((g) => g.label), series, {
       yMax: 1,
       yTitle: "accuracy",
@@ -663,78 +985,140 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
   }
 
   function renderAgreementCharts(): void {
-    const ref = agreementRef(chartPanel);
-    const plab = chartPanel ? panelLabel(report, chartPanel) : "";
-    const panelBit = plab && plab !== chartPanel ? ` on ${plab}` : "";
-    if (!ref) {
+    const agreePanels = chartPanels.filter((p) => agreementRef(p));
+    if (!agreePanels.length) {
       $(host, "agree-chart").hidden = true;
       $(host, "span-agree-chart").hidden = true;
     } else {
-      const alleleRows = rowsForPanel(metrics).filter((r) => r.metric === "allele" && r.ref === ref);
-      const predTools = unique(alleleRows.map((r) => r.pred)).filter((t) => t !== ref);
+      const refs = unique(agreePanels.map((p) => agreementRef(p)).filter((r): r is string => !!r));
+      const refLab = refs.length === 1 ? refs[0]! : refs.join("/");
+      const alleleRows = metrics.filter((r) => {
+        const ref = agreementRef(r.panel);
+        return !!ref && r.ref === ref && r.metric === "allele" && agreePanels.includes(r.panel);
+      });
+      const predTools = tools.filter((t) => alleleRows.some((r) => r.pred === t && r.ref !== t));
+      const agreeLabs = agreePanels.map((p) => panelLabel(report, p));
       renderLocusScoreChart(
         "agree-chart", "agree-plot", "agree-legend", "agree-kpis", "agree-title", "agree-blurb",
-        `Allele agreement vs ${ref}` + (alleleRows[0]?.species ? ` — ${alleleRows[0].species}` : ""),
-        `Mean 1/n allele score × 100 versus ${ref}${panelBit}. Same metric as vs sim; there is no sim truth on real libraries.`,
-        `agreement vs ${ref}`,
+        `Allele agreement vs ${refLab}` + (agreeLabs.length ? ` — ${agreeLabs.join(", ")}` : ""),
+        `Mean 1/n allele score × 100 versus ${refLab}PANEL. Same metric as vs sim; there is no sim truth on real libraries.`,
+        `agreement vs ${refLab}`,
         alleleRows, predTools, "V",
       );
       renderSpanScoreChart(
-        ref, "span-agree-chart", "span-agree-plot", "span-agree-legend", "span-agree-kpis",
+        "span-agree-chart", "span-agree-plot", "span-agree-legend", "span-agree-kpis",
         "span-agree-title", "span-agree-blurb",
-        `Position agreement vs ${ref}`,
-        `Span exact / start / stop versus ${ref}${panelBit}.`,
+        `Position agreement vs ${refLab}`,
+        `Span start and end versus ${refLab}PANEL.`,
+        (r) => {
+          const ref = agreementRef(r.panel);
+          return !!ref && r.ref === ref;
+        },
+        false,
       );
     }
-    if (!hasSim(chartPanel)) {
+    if (!simChartPanels().length) {
       $(host, "span-score-chart").hidden = true;
       return;
     }
     renderSpanScoreChart(
-      "sim", "span-score-chart", "span-score-plot", "span-score-legend", "span-score-kpis",
+      "span-score-chart", "span-score-plot", "span-score-legend", "span-score-kpis",
       "span-score-title", "span-score-blurb",
       "Position accuracy vs sim",
-      `Published span metrics${panelBit}: exact (both ends), start, and stop. Empty sim spans are skipped.`,
+      `Start and end of each V/D/J interval vs simPANEL. Empty sim spans are skipped.`,
+      (r) => r.ref === "sim",
+      true,
     );
   }
 
   function renderTimingChart() {
-    const rows = rowsForPanel(timing);
-    const walls = tools.map((tool) => {
-      let wall: number | null = null;
-      for (const r of rows.filter((x) => x.tool === tool)) {
+    const rows = rowsForPanels(timing);
+    const which = chartPanels.filter((p) => rows.some((r) => r.panel === p));
+    const specs = toolPanelSeries(tools, which.length ? which : chartPanels);
+    const stats = specs.map((s) => {
+      let wall = 0;
+      let n = 0;
+      let hasWall = false;
+      for (const r of rows.filter((x) => x.tool === s.tool && x.panel === s.panel)) {
         if (typeof r.wall_s === "number" && Number.isFinite(r.wall_s)) {
-          wall = (wall == null ? 0 : wall) + r.wall_s;
+          wall += r.wall_s;
+          hasWall = true;
         }
+        if (typeof r.n_sequences === "number" && Number.isFinite(r.n_sequences)) n += r.n_sequences;
       }
-      return wall;
+      const rate = hasWall && wall > 0 && n > 0 ? n / wall : null;
+      return { ...s, wall: hasWall ? wall : null, rate };
     });
-    const present = walls.filter((v): v is number => v != null);
-    if (!present.length) {
+    const walls = stats.map((s) => s.wall);
+    const rates = stats.map((s) => s.rate);
+    const presentWall = walls.filter((v): v is number => v != null);
+    const presentRate = rates.filter((v): v is number => v != null && Number.isFinite(v));
+    if (!presentWall.length && !presentRate.length) {
       $(host, "timing-chart").hidden = true;
       return;
     }
     $(host, "timing-chart").hidden = false;
-    const slow = Math.max(...present);
-    const fast = Math.min(...present);
+    $(host, "timing-blurb").textContent =
+      "Wall-clock seconds and reads per second for the scored annotate pass" + panelPhraseFor(which) + ".";
     const kpis = $(host, "timing-kpis");
     kpis.replaceChildren();
-    kpis.appendChild(kpiEl(fmtSec(slow), tools[walls.indexOf(slow)] ?? ""));
-    kpis.appendChild(kpiEl(fmtSec(fast), `Fastest · ${tools[walls.indexOf(fast)] ?? ""}`, true));
-    if (fast > 0 && slow > fast) kpis.appendChild(kpiEl(`${(slow / fast).toFixed(1)}×`, "slowest / fastest"));
-    $(host, "timing-plot").replaceChildren(groupedBars(tools, [{
-      name: "seconds",
-      color: "#a1a1aa",
-      colors: tools.map((t) => colors[t]),
-      values: walls,
-    }], {
-      yMax: niceMax(slow),
-      yTitle: "wall-clock time",
-      xTitle: "tool",
-      tickFmt: (v) => fmtSec(v),
-      barFmt: (v) => fmtSec(v),
-    }));
-    fillLegend($(host, "timing-legend"), tools.map((t) => ({ name: t, color: colors[t] ?? "#a1a1aa" })));
+    if (presentWall.length) {
+      const slow = Math.max(...presentWall);
+      const fast = Math.min(...presentWall);
+      kpis.appendChild(kpiEl(fmtSec(slow), `${stats[walls.indexOf(slow)]?.name ?? ""} · time`));
+      kpis.appendChild(kpiEl(fmtSec(fast), `Fastest · ${stats[walls.indexOf(fast)]?.name ?? ""}`, true));
+      if (fast > 0 && slow > fast) kpis.appendChild(kpiEl(`${(slow / fast).toFixed(1)}×`, "slowest / fastest"));
+    }
+    if (presentRate.length) {
+      const hi = Math.max(...presentRate);
+      const lo = Math.min(...presentRate);
+      kpis.appendChild(kpiEl(fmtRate(hi), `${stats[rates.indexOf(hi)]?.name ?? ""} · reads/s`, true));
+      if (hi > lo) kpis.appendChild(kpiEl(fmtRate(lo), `${stats[rates.indexOf(lo)]?.name ?? ""} · reads/s`));
+    }
+    const timePlot = $(host, "timing-plot");
+    const ratePlot = $(host, "timing-rate-plot");
+    const groupLabels = which.length > 1 ? specs.map((s) => s.name) : tools;
+    const wallValues = which.length > 1 ? walls : tools.map((t) => stats.find((s) => s.tool === t)?.wall ?? null);
+    const rateValues = which.length > 1 ? rates : tools.map((t) => stats.find((s) => s.tool === t)?.rate ?? null);
+    const barColors = which.length > 1 ? specs.map((s) => s.color) : tools.map((t) => colors[t]);
+    if (presentWall.length) {
+      const slow = Math.max(...presentWall);
+      timePlot.replaceChildren(groupedBars(groupLabels, [{
+        name: "seconds",
+        color: "#a1a1aa",
+        colors: barColors,
+        values: wallValues,
+      }], {
+        yMax: niceMax(slow),
+        yTitle: "wall-clock time",
+        xTitle: which.length > 1 ? "tool · panel" : "tool",
+        tickFmt: (v) => fmtSec(v),
+        barFmt: (v) => fmtSec(v),
+      }));
+    } else {
+      timePlot.replaceChildren();
+    }
+    if (presentRate.length) {
+      const hi = Math.max(...presentRate);
+      ratePlot.replaceChildren(groupedBars(groupLabels, [{
+        name: "reads/s",
+        color: "#a1a1aa",
+        colors: barColors,
+        values: rateValues,
+      }], {
+        yMax: niceMax(hi),
+        yTitle: "reads per second",
+        xTitle: which.length > 1 ? "tool · panel" : "tool",
+        tickFmt: (v) => fmtRate(v),
+        barFmt: (v) => fmtRate(v),
+      }));
+    } else {
+      ratePlot.replaceChildren();
+    }
+    fillLegend($(host, "timing-legend"),
+      which.length > 1
+        ? specs.map((s) => ({ name: s.name, color: s.color }))
+        : tools.map((t) => ({ name: t, color: colors[t] ?? "#a1a1aa" })));
   }
 
   function renderMissedCallChart() {
@@ -788,18 +1172,18 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     });
     const dRef = fewestMissTool(reads.gold, reads.preds, present, "d");
     if (dRef) {
-      kpis.appendChild(kpiEl(dRef, "fewest missed D · reference"));
+      kpis.appendChild(kpiEl(dRef, "best on D · fewest empty calls"));
       for (const t of present) {
         if (t === dRef) continue;
         const split = splitMissVsRef(reads.gold, reads.preds, t, "d", dRef);
         const nMiss = split.shared + split.refWrong + split.refCorrect;
         kpis.appendChild(kpiEl(
           String(split.refCorrect),
-          `${t} missed D · ${dRef} correct · ${split.refCorrect} / ${nMiss}`,
+          `${t} empty D · ${dRef} matched sim · ${split.refCorrect} / ${nMiss}`,
         ));
         kpis.appendChild(kpiEl(
           String(split.refWrong),
-          `${t} missed D · ${dRef} called, not sim`,
+          `${t} empty D · ${dRef} called ≠ sim`,
         ));
       }
     }
@@ -826,15 +1210,15 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
           wrongVals.push(split.refWrong);
           correctVals.push(split.refCorrect);
         }
-        stacked.push({ name: `${tool} ∩ fewest-miss`, stack: tool, color: col, values: sharedVals });
+        stacked.push({ name: `${tool} · both empty`, stack: tool, color: col, values: sharedVals });
         stacked.push({
-          name: `${tool} · fewest-miss called, not sim`,
+          name: `${tool} · best tool called ≠ sim`,
           stack: tool,
           color: mixHex(col, 255, 0.32),
           values: wrongVals,
         });
         stacked.push({
-          name: `${tool} · fewest-miss correct vs sim`,
+          name: `${tool} · best tool matched sim`,
           stack: tool,
           color: mixHex(col, 255, 0.62),
           values: correctVals,
@@ -842,14 +1226,14 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
         });
       }
       fillLegend($(host, "miss-call-stack-legend"), [
-        { name: "also missed by fewest-miss (reference)", color: "#3f3f46" },
-        { name: "fewest-miss called, not sim", color: "#a1a1aa" },
-        { name: "fewest-miss correct vs sim", color: "#e4e4e7" },
+        { name: "both empty (also missed by best tool)", color: "#3f3f46" },
+        { name: "best tool called ≠ sim", color: "#a1a1aa" },
+        { name: "best tool matched sim (unique miss)", color: "#e4e4e7" },
       ]);
       missPlot.replaceChildren(groupedBars(missGroups.map((g) => g.label), stacked, {
         yMax: missMax <= 0 ? 1 : niceMax(missMax),
-        yTitle: "missed calls",
-        xTitle: "sim has a call · darker = also missed by fewest-miss · mid = reference called wrong · bright cap = reference correct vs sim · click for lengths",
+        yTitle: "empty calls (sim had an allele)",
+        xTitle: "dark = both empty · mid = best tool wrong · bright = best tool right · click for lengths",
         tickFmt: countTick,
         barFmt: (v) => String(Math.round(v)),
         xs: missGroups.map((g) => g.key),
@@ -981,17 +1365,17 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
         mark: true,
       },
     ] : [{
-      name: `${missLenTool} (fewest missed)`,
+      name: `${missLenTool} (best tool on this locus)`,
       stack: missLenTool,
       color: col,
       values: totals,
     }];
     wrap.hidden = false;
-    lab.textContent = `${missLenTool} · missed ${missLenLoc.toUpperCase()} · sim segment length (nt) · ${rs.filter((r) => r.length > 0).length}` +
-      ` with span / ${rs.length} missed` +
+    lab.textContent = `${missLenTool} · empty ${missLenLoc.toUpperCase()} · sim segment length (nt) · ${rs.filter((r) => r.length > 0).length}` +
+      ` with span / ${rs.length} empty` +
       (vsRef
-        ? ` · ${nCorrect} recovered by ${ref} · ${nWrong} called wrong by ${ref} · ${nShared} also missed · FASTA is unique misses (not also missed by ${ref})`
-        : " · fewest-miss reference · FASTA is all of these misses") +
+        ? ` · ${nCorrect} recovered by ${ref} · ${nWrong} called ≠ sim by ${ref} · ${nShared} both empty · FASTA is unique empties (not also empty in ${ref})`
+        : " · this is the best tool on this locus · FASTA is all of these empties") +
       " · click a bar, or drag / Shift-click a range, to download FASTA";
     const pickRange = (lo: number, hi: number, download: boolean) => {
       missLenLo = Math.min(lo, hi);
@@ -1002,7 +1386,7 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     plot.replaceChildren(groupedBars(axis.xs.map(String), lenSeries, {
       yMax: yMax <= 0 ? 1 : niceMax(yMax),
       yTitle: "missed reads",
-      xTitle: `sim ${missLenLoc.toUpperCase()} length (nt) · darker shared · mid reference wrong · bright reference correct · click or drag`,
+      xTitle: `sim ${missLenLoc.toUpperCase()} length (nt) · dark both empty · mid best wrong · bright best right · click or drag`,
       tickFmt: countTick,
       barFmt: (v) => String(Math.round(v)),
       xs: axis.xs,
@@ -1037,7 +1421,7 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       : new Set<string>();
     const selected: MissRead[] = all.filter((r) => r.length >= lo && r.length <= hi && !(vsRef && refIds.has(r.sequence_id)));
     const spanLab = `sim ${missLenLoc.toUpperCase()} ${lo === hi ? `${lo} nt` : `${lo}–${hi} nt`}`;
-    const kindLab = vsRef ? `unique vs ${ref}` : "all misses (fewest-miss reference)";
+    const kindLab = vsRef ? `unique vs ${ref}` : "all empties (best tool on this locus)";
     if (!selected.length) {
       note.hidden = false;
       note.textContent = vsRef
@@ -1061,11 +1445,11 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     }
     const groups: { loc: Locus; label: string }[] = [
       { loc: "v", label: "V start" },
-      { loc: "v", label: "V stop" },
+      { loc: "v", label: "V end" },
       { loc: "d", label: "D start" },
-      { loc: "d", label: "D stop" },
+      { loc: "d", label: "D end" },
       { loc: "j", label: "J start" },
-      { loc: "j", label: "J stop" },
+      { loc: "j", label: "J end" },
     ];
     const present = tools.filter((t) => reads!.preds[t]);
     let maxV = 0;
@@ -1130,7 +1514,7 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     appendTh(hr, "tool");
     for (const L of ["V", "D", "J"]) {
       appendTh(hr, `${L} start`, true);
-      appendTh(hr, `${L} stop`, true);
+      appendTh(hr, `${L} end`, true);
       appendTh(hr, `${L} both ends`, true);
     }
     thead.appendChild(hr);
@@ -1144,7 +1528,7 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       tr.appendChild(tdT);
       for (const loc of LOCI) {
         const start = buildSpanCell(reads.gold, reads.preds, [tool], loc, "start");
-        const stop = buildSpanCell(reads.gold, reads.preds, [tool], loc, "stop");
+        const end = buildSpanCell(reads.gold, reads.preds, [tool], loc, "end");
         const countCell = (exact: number, n: number) => {
           const td = document.createElement("td");
           td.className = "num";
@@ -1158,7 +1542,7 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
         };
         const n = start.n_scored;
         tr.appendChild(countCell(Math.round((start.closer.exact[0] ?? 0) * n), n));
-        tr.appendChild(countCell(Math.round((stop.closer.exact[0] ?? 0) * n), n));
+        tr.appendChild(countCell(Math.round((end.closer.exact[0] ?? 0) * n), n));
         tr.appendChild(countCell(start.exactBoth[tool] ?? 0, n));
       }
       tbody.appendChild(tr);
@@ -1537,7 +1921,7 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     const lab = document.createElement("div");
     lab.className = "lab";
     const gl = lookupGermline(reads?.germline ?? new Map(), r.gold_call);
-    lab.textContent = `MSA · full query × full germline ${gl.name || r.gold_call || "—"} · tool rows clipped to each caller ${locus.toUpperCase()} start–stop`;
+    lab.textContent = `MSA · full query × full germline ${gl.name || r.gold_call || "—"} · tool rows clipped to each caller ${locus.toUpperCase()} start–end`;
     wrap.appendChild(lab);
     const pre = document.createElement("pre");
     pre.className = "aln";
@@ -1545,12 +1929,12 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       pre.textContent = "(no MSA)";
     } else {
       const g = reads.gold[r.index];
-      const trims = [{ name: "sim", start: g ? locusSpan(g, locus).start : 0, stop: g ? locusSpan(g, locus).stop : -1, call: r.gold_call }];
+      const trims = [{ name: "sim", start: g ? locusSpan(g, locus).start : 0, end: g ? locusSpan(g, locus).end : -1, call: r.gold_call }];
       for (const t of tools) {
         const rec = reads.preds[t]?.[r.index];
         if (!rec) continue;
         const sp = locusSpan(rec, locus);
-        trims.push({ name: t, start: sp.start, stop: sp.stop, call: locusCall(rec, locus) });
+        trims.push({ name: t, start: sp.start, end: sp.end, call: locusCall(rec, locus) });
       }
       const rows = starMsa(wasm, r.sequence, gl.name, gl.seq || r.sequence, trims);
       fillMsa(pre, rows);
@@ -1696,10 +2080,199 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     ], rows as unknown as Record<string, unknown>[], timingSort, renderTiming));
   }
 
+  function curveValue(point: CurvePoint, spec: CurveSpec): number | null {
+    if (spec.y_kind === "rate" || !curveHasLoci(spec)) return point.y;
+    const raw = curveLocus === "v" ? point.v : curveLocus === "j" ? point.j : (point.d ?? point.y);
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+  }
+
+  function curveHasLoci(spec: CurveSpec): boolean {
+    return spec.y_kind === "percent" && spec.panels.some((p) =>
+      p.points.some((pt) => pt.v != null && pt.j != null));
+  }
+
+  function logBound(v: number, up: boolean): number {
+    const exp = Math.floor(Math.log10(v));
+    const base = 10 ** exp;
+    const n = v / base;
+    const steps = [1, 2, 5, 10];
+    const pick = up
+      ? (steps.find((s) => s >= n - 1e-9) ?? 10)
+      : ([...steps].reverse().find((s) => s <= n + 1e-9) ?? 1);
+    return pick * base;
+  }
+
+  function logDomain(values: number[]): { min: number; max: number } {
+    const positive = values.filter((v) => v > 0);
+    if (!positive.length) return { min: 1, max: 10 };
+    const min = logBound(Math.min(...positive), false);
+    let max = logBound(Math.max(...positive), true);
+    if (!(max > min)) max = min * 10;
+    return { min, max };
+  }
+
+  function percentDomain(values: number[]): { min: number; max: number } {
+    const lo = Math.min(...values);
+    let min = Math.floor((lo - 6) / 5) * 5;
+    if (min < 0) min = 0;
+    if (100 - min < 20) min = 80;
+    return { min, max: 100 };
+  }
+
+  function renderCurves(): void {
+    const section = $(host, "curves-section");
+    const box = $(host, "curves-host");
+    const visible = curveSpecs.filter((spec) =>
+      spec.panels.some((p) => p.points.some((pt) => tools.includes(pt.tool) && curveValue(pt, spec) != null)));
+    if (!visible.length) {
+      section.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    section.hidden = false;
+    box.replaceChildren();
+    for (const spec of visible) {
+      const block = document.createElement("div");
+      block.className = "curve-block";
+      const head = document.createElement("div");
+      head.className = "hero-top";
+      const titles = document.createElement("div");
+      const h = document.createElement("h3");
+      h.textContent = spec.title;
+      const blurb = document.createElement("p");
+      blurb.className = "blurb";
+      blurb.textContent = spec.blurb;
+      titles.append(h, blurb);
+      head.appendChild(titles);
+      block.appendChild(head);
+      if (curveHasLoci(spec)) {
+        const toggles = document.createElement("div");
+        toggles.className = "toggles";
+        toggles.setAttribute("role", "group");
+        for (const locus of ["v", "d", "j"] as const) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = locus.toUpperCase();
+          btn.setAttribute("aria-pressed", curveLocus === locus ? "true" : "false");
+          btn.addEventListener("click", () => {
+            curveLocus = locus;
+            renderCurves();
+          });
+          toggles.appendChild(btn);
+        }
+        block.appendChild(toggles);
+      }
+      const yTitle = curveHasLoci(spec)
+        ? `${curveLocus.toUpperCase()} allele accuracy (%)`
+        : spec.y_label;
+      const grid = document.createElement("div");
+      grid.className = spec.panels.length > 1 ? "speed-grid" : "";
+      const ys: number[] = [];
+      for (const panel of spec.panels) {
+        for (const pt of panel.points) {
+          if (!tools.includes(pt.tool)) continue;
+          const y = curveValue(pt, spec);
+          if (y != null) ys.push(y);
+        }
+      }
+      const domain = spec.y_kind === "percent" && ys.length
+        ? percentDomain(ys)
+        : spec.y_scale === "log"
+          ? logDomain(ys)
+          : { min: 0, max: niceMax(Math.max(...ys, 1) * 1.05) };
+      const yFmt = (v: number) => spec.y_kind === "percent"
+        ? `${Math.round(v)}%`
+        : (v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(Math.round(v)));
+      for (const panel of spec.panels) {
+        const cell = document.createElement("div");
+        const labRow = document.createElement("div");
+        labRow.className = "panel-tools";
+        if (spec.panels.length > 1) {
+          const lab = document.createElement("div");
+          lab.className = "lab";
+          lab.textContent = panel.label;
+          labRow.appendChild(lab);
+        }
+        const exportBtn = document.createElement("button");
+        exportBtn.type = "button";
+        exportBtn.className = "link";
+        exportBtn.textContent = "Export SVG";
+        labRow.appendChild(exportBtn);
+        cell.appendChild(labRow);
+        const plot = document.createElement("div");
+        plot.className = "chart";
+        plot.id = `curve-${spec.id}-${panel.id}`;
+        const byTool = new Map<string, LineSeries>();
+        for (const tool of tools) {
+          const pts = panel.points.filter((p) => p.tool === tool);
+          if (!pts.length) continue;
+          byTool.set(tool, {
+            name: tool,
+            color: colors[tool] ?? "#71717a",
+            points: pts.map((p) => ({ x: p.x, y: curveValue(p, spec) })),
+          });
+        }
+        const series = [...byTool.values()];
+        const legend = document.createElement("div");
+        legend.className = "legend";
+        legend.id = `curve-${spec.id}-${panel.id}-legend`;
+        if (series.length && ys.length) {
+          plot.appendChild(lineChart(series, {
+            xTitle: spec.x_label,
+            yTitle,
+            yMin: domain.min,
+            yMax: domain.max,
+            xScale: spec.x_scale ?? "linear",
+            yScale: spec.y_scale ?? "linear",
+            yFmt,
+            tip: (name, x, y) => [
+              [spec.x_label, Number.isInteger(x) ? String(x) : String(Math.round(x * 100) / 100)],
+              [yTitle, spec.y_kind === "percent" ? `${y.toFixed(2)}%` : yFmt(y)],
+              ["method", name],
+            ],
+          }));
+          fillLegend(legend, series);
+        }
+        exportBtn.addEventListener("click", () => {
+          const svg = plot.querySelector("svg");
+          if (!(svg instanceof SVGSVGElement)) return;
+          const locus = curveHasLoci(spec) ? `_${curveLocus}` : "";
+          downloadSvg(
+            `${fileTag(`${report.suite || "igbench"}_${spec.id}_${panel.id}${locus}`)}.svg`,
+            svg,
+            legendItemsFrom(legend),
+          );
+        });
+        cell.append(plot, legend);
+        grid.appendChild(cell);
+      }
+      block.appendChild(grid);
+      box.appendChild(block);
+    }
+  }
+
+  async function loadExtraCurves(): Promise<void> {
+    if (curvesFetched || !access) return;
+    curvesFetched = true;
+    try {
+      const raw = JSON.parse(await access.readText("curves.json")) as unknown;
+      const payload = typeof raw === "object" && raw !== null && "curves" in raw
+        ? (raw as { curves: unknown }).curves
+        : raw;
+      const parsed = parseCurves(payload);
+      if (parsed.length) curveSpecs = parsed;
+    } catch {
+      /* curves.json is optional */
+    }
+  }
+
   async function refresh() {
+    await loadExtraCurves();
+    renderCommands();
     renderAlleleChart();
     renderAgreementCharts();
     renderTimingChart();
+    renderCurves();
     renderHeadline();
     renderMetrics();
     renderTiming();
@@ -1718,14 +2291,14 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     const gen = ++loadGen;
     try {
       wasm = await loadWasm();
-      const next = await loadPanelReads(access, report, chartPanel);
+      const next = await loadPanelReads(access, report, airrPanel());
       if (gen !== loadGen) return;
       let refNote = "";
-      if (next && !hasSim(chartPanel)) {
-        const ref = agreementRef(chartPanel);
+      if (next && !hasSim(airrPanel())) {
+        const ref = agreementRef(airrPanel());
         if (ref && next.preds[ref]) {
           next.gold = next.preds[ref];
-          refNote = `No sim on this panel. Miss bars, heatmap, offsets, and MSA use ${ref} as the reference.`;
+          refNote = `No sim on ${panelLabel(report, airrPanel())}. Miss bars, heatmap, offsets, and MSA use ${ref} as the reference.`;
         }
       }
       reads = next;

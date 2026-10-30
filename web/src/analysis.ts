@@ -4,7 +4,7 @@ import type { WasmApi } from "./wasm";
 import type { MsaRow } from "./msa";
 
 export type Locus = "v" | "d" | "j";
-export type Kind = "start" | "stop";
+export type Kind = "start" | "end";
 
 export const LOCI: Locus[] = ["v", "d", "j"];
 
@@ -142,22 +142,22 @@ export function splitMissVsRef(
 
 export function spanLen(s: Span): number {
   if (spanEmpty(s)) return 0;
-  return s.stop - s.start + 1;
+  return s.end - s.start + 1;
 }
 
 export function asPair(s: Span): [number, number] | null {
-  return spanEmpty(s) ? null : [s.start, s.stop];
+  return spanEmpty(s) ? null : [s.start, s.end];
 }
 
 export function goldDNt(g: CallRow): string {
   if (spanEmpty(g.d)) return "";
   const a = Math.max(0, g.d.start - 1);
-  return g.sequence.slice(a, g.d.stop);
+  return g.sequence.slice(a, g.d.end);
 }
 
 function spanDelta(kind: Kind, pred: Span, gold: Span): number | null {
   if (spanEmpty(pred) || spanEmpty(gold)) return null;
-  return kind === "start" ? pred.start - gold.start : pred.stop - gold.stop;
+  return kind === "start" ? pred.start - gold.start : pred.end - gold.end;
 }
 
 function compactOffsets(deltas: number[], missing: number): OffsetHist {
@@ -310,13 +310,13 @@ export function buildSpanCell(
     const err: number[] = [];
     for (let t = 0; t < nt; t++) {
       const rec = preds[present[t]!]?.[i];
-      const sp = rec ? locusSpan(rec, loc) : { start: 0, stop: -1 };
+      const sp = rec ? locusSpan(rec, loc) : { start: 0, end: -1 };
       const e = rec ? edgeAbs(kind, sp, gs) : Number.POSITIVE_INFINITY;
       err.push(e);
       if (e === 0) exact[t] = (exact[t] ?? 0) + 1;
       const startOk = rec ? edgeAbs("start", sp, gs) === 0 : false;
-      const stopOk = rec ? edgeAbs("stop", sp, gs) === 0 : false;
-      if (startOk && stopOk) exactBoth[present[t]!] = (exactBoth[present[t]!] ?? 0) + 1;
+      const endOk = rec ? edgeAbs("end", sp, gs) === 0 : false;
+      if (startOk && endOk) exactBoth[present[t]!] = (exactBoth[present[t]!] ?? 0) + 1;
     }
     for (let a = 0; a < nt; a++) {
       for (let b = 0; b < nt; b++) {
@@ -333,7 +333,7 @@ export function buildSpanCell(
     const rows = preds[t]!;
     offsets[t] = {
       start: histForEdge(gold, rows, loc, "start"),
-      stop: histForEdge(gold, rows, loc, "stop"),
+      end: histForEdge(gold, rows, loc, "end"),
     };
   }
   const denom = nScored || 1;
@@ -419,8 +419,8 @@ export function buildContrast(
   }
   const emptyHist = (): OffsetHist => ({ n: 0, zeros: 0, missing: 0, bins: [] });
   const offsets: Record<string, Record<Kind, OffsetHist>> = {
-    [winner]: { start: emptyHist(), stop: emptyHist() },
-    [loser]: { start: emptyHist(), stop: emptyHist() },
+    [winner]: { start: emptyHist(), end: emptyHist() },
+    [loser]: { start: emptyHist(), end: emptyHist() },
   };
   offsets[winner]![kind] = compactOffsets(wDeltas, wMiss);
   offsets[loser]![kind] = compactOffsets(lDeltas, lMiss);
@@ -473,7 +473,7 @@ export function starMsa(
   query: string,
   glName: string,
   glSeq: string,
-  trims: { name: string; start: number; stop: number; call: string }[],
+  trims: { name: string; start: number; end: number; call: string }[],
 ): MsaRow[] {
   const aln = wasm.overlapAlign(query, glSeq || query);
   const rows: MsaRow[] = [
@@ -484,7 +484,7 @@ export function starMsa(
     rows.push({
       id: t.name,
       kind: "trim",
-      seq: wasm.projectSpan(aln.query, t.start, t.stop),
+      seq: wasm.projectSpan(aln.query, t.start, t.end),
     });
   }
   return rows;

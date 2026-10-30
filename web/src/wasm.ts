@@ -1,11 +1,11 @@
 export type WasmApi = {
   alleleScore: (pred: string, gold: string) => number;
   spanStart: (ps: number, pe: number, gs: number, ge: number) => number;
-  spanStop: (ps: number, pe: number, gs: number, ge: number) => number;
+  spanEnd: (ps: number, pe: number, gs: number, ge: number) => number;
   spanExact: (ps: number, pe: number, gs: number, ge: number) => number;
   spanIou: (ps: number, pe: number, gs: number, ge: number) => number;
   overlapAlign: (a: string, b: string) => { query: string; subject: string; match: string };
-  projectSpan: (queryAln: string, start: number, stop: number) => string;
+  projectSpan: (queryAln: string, start: number, end: number) => string;
 };
 
 type Exports = {
@@ -20,7 +20,7 @@ type Exports = {
   igb_span_exact: (ps: number, pe: number, gs: number, ge: number) => number;
   igb_span_iou: (ps: number, pe: number, gs: number, ge: number) => number;
   igb_overlap_align: (ap: number, al: number, bp: number, bl: number) => number;
-  igb_project_span: (qp: number, ql: number, start: number, stop: number) => number;
+  igb_project_span: (qp: number, ql: number, start: number, end: number) => number;
 };
 
 const enc = new TextEncoder();
@@ -79,7 +79,7 @@ function wrap(ex: Exports): WasmApi {
       return v;
     },
     spanStart: (ps, pe, gs, ge) => ex.igb_span_start(ps, pe, gs, ge),
-    spanStop: (ps, pe, gs, ge) => ex.igb_span_stop(ps, pe, gs, ge),
+    spanEnd: (ps, pe, gs, ge) => ex.igb_span_stop(ps, pe, gs, ge),
     spanExact: (ps, pe, gs, ge) => ex.igb_span_exact(ps, pe, gs, ge),
     spanIou: (ps, pe, gs, ge) => ex.igb_span_iou(ps, pe, gs, ge),
     overlapAlign: (a, b) => {
@@ -91,9 +91,9 @@ function wrap(ex: Exports): WasmApi {
       const [query, subject, match] = readParts(3);
       return { query: query ?? "", subject: subject ?? "", match: match ?? "" };
     },
-    projectSpan: (queryAln, start, stop) => {
+    projectSpan: (queryAln, start, end) => {
       const p = write(queryAln);
-      ex.igb_project_span(p.ptr, p.len, start, stop);
+      ex.igb_project_span(p.ptr, p.len, start, end);
       free(p);
       return readParts(1)[0] ?? "";
     },

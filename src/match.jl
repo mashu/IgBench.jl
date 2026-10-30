@@ -4,9 +4,9 @@
 # 1. Empty / missing / `NA` / `.` on **both** sides → `1` (correct no-call).
 # 2. Empty gold + non-empty **pred** → `0` (false positive).
 # 3. Non-empty gold + empty **pred** → `0` (false negative).
-# 4. Full-string equality → `1` (identical multi-calls recapitulate).
-# 5. Else split on commas only (slash is part of an IMGT dual name);
-#    any pred token equal to any gold token → `1 / n_pred`.
+# 4. Else split on commas only (slash is part of an IMGT dual name) into
+#    sets; score = Jaccard `|P ∩ G| / |P ∪ G|` (order-independent, in `[0,1]`).
+#    So `X,Y` vs `X,Y` → `1`, `X,Y` vs `X` → `0.5`, `X` vs `X,Y` → `0.5`.
 # Every read is in the denominator (empty gold is not skipped).
 
 """True for blank, `NA`, or `.` call fields."""
@@ -62,11 +62,13 @@ end
 primary_allele_call(::Missing) = ""
 
 """
-Allele score in `[0, 1]`.
+Allele score in `[0, 1]` (Jaccard on comma-split allele sets).
 
 Both empty → `1`. Empty gold + pred call → `0`. Empty pred + gold call → `0`.
-Full-string match → `1`. Else if any comma-split pred token equals any gold
-token → `1 / n_pred`. Does not strip `_S` suffixes and does not split on `/`.
+Otherwise split on commas only (slash stays inside one IMGT dual name) and
+return `|P ∩ G| / |P ∪ G|`. Order does not matter; under-calling or
+over-calling a multi-allelic tie both score `< 1`. Does not strip `_S`
+suffixes.
 """
 function allele_score(pred::AbstractString, gold::AbstractString)
     g_empty = call_field_empty(gold)
@@ -74,16 +76,15 @@ function allele_score(pred::AbstractString, gold::AbstractString)
     g_empty && p_empty && return 1.0
     g_empty && return 0.0
     p_empty && return 0.0
-    p = strip(String(pred))
-    g = strip(String(gold))
-    p == g && return 1.0
-    preds = parse_allele_calls(p)
-    isempty(preds) && return 0.0
-    golds = parse_allele_calls(g)
-    isempty(golds) && return 0.0
+    preds = parse_allele_calls(pred)
+    golds = parse_allele_calls(gold)
+    (isempty(preds) || isempty(golds)) && return 0.0
+    pset = Set(preds)
     gset = Set(golds)
-    any(t -> t in gset, preds) || return 0.0
-    1.0 / length(preds)
+    inter = length(intersect(pset, gset))
+    inter == 0 && return 0.0
+    union = length(pset) + length(gset) - inter
+    inter / union
 end
 
 allele_score(pred::Missing, gold::AbstractString) = allele_score("", gold)
@@ -103,7 +104,7 @@ function span_iou(pred::Span, gold::Span)
     union == 0 ? 0.0 : inter / union
 end
 
-"""1 iff pred start and stop both equal gold. Empty gold → `NaN`; empty pred → `0`."""
+"""1 iff pred start and end both equal gold. Empty gold → `NaN`; empty pred → `0`."""
 function span_exact(pred::Span, gold::Span)
     isempty(gold) && return NaN
     isempty(pred) && return 0.0
@@ -117,9 +118,12 @@ function span_start(pred::Span, gold::Span)
     pred.start == gold.start ? 1.0 : 0.0
 end
 
-"""1 iff pred stop equals gold. Empty gold → `NaN`; empty pred → `0`."""
-function span_stop(pred::Span, gold::Span)
+"""1 iff pred end equals gold. Empty gold → `NaN`; empty pred → `0`."""
+function span_end(pred::Span, gold::Span)
     isempty(gold) && return NaN
     isempty(pred) && return 0.0
     pred.stop == gold.stop ? 1.0 : 0.0
 end
+
+"""Alias for [`span_end`](@ref) (interval end, not a stop codon)."""
+span_stop(pred::Span, gold::Span) = span_end(pred, gold)

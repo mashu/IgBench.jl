@@ -1,4 +1,4 @@
-import { bindTip } from "./util";
+import { bindTip, niceMax } from "./util";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -65,12 +65,6 @@ function svgEl(tag: string, attrs: Record<string, string>): SVGElement {
 export function groupedBars(groupLabels: string[], series: BarSeries[], opt: GroupedOpt): SVGSVGElement {
   const hasY = !!opt.yTitle;
   const hasX = !!opt.xTitle;
-  const H = 360;
-  const R = 18;
-  const T = 32;
-  const L = hasY ? 78 : 58;
-  const B = hasX ? 64 : 44;
-  const plotH = H - T - B;
   const nG = Math.max(groupLabels.length, 1);
   const stackOf = (s: BarSeries) => s.stack || s.name;
   const stackIds: string[] = [];
@@ -79,18 +73,43 @@ export function groupedBars(groupLabels: string[], series: BarSeries[], opt: Gro
     if (!stackIds.includes(id)) stackIds.push(id);
   }
   const nStacks = Math.max(stackIds.length, 1);
-  const gap = 2;
-  const minBar = 10;
-  const innerFrac = opt.single ? 0.42 : 0.72;
+  const yMax = opt.yMax > 0 ? opt.yMax : 1;
+  const sampleLab = opt.noBarLabels ? "" : opt.barFmt(yMax);
+  const labW = Math.max(sampleLab.length, 1) * 6.6;
+  const rotateLabs = !opt.noBarLabels && (nStacks >= 2 || labW > 18);
+  // Center-to-center pitch so −45° value labels clear neighbors (~labW·√½ + pad).
+  const labelPitch = !opt.noBarLabels
+    ? Math.ceil((rotateLabs ? labW * Math.SQRT1_2 : labW) + (rotateLabs ? 10 : 4))
+    : 12;
+  const gap = rotateLabs ? Math.max(6, Math.round(labelPitch * 0.35)) : 2;
+  const minBar = !opt.noBarLabels
+    ? Math.max(rotateLabs ? 8 : 12, labelPitch - gap)
+    : 10;
+  // Fill more of each group when we widened for labels.
+  const innerFrac = opt.single ? 0.42 : (rotateLabs ? 0.9 : 0.72);
   const minInner = opt.single ? minBar : minBar * nStacks + gap * Math.max(nStacks - 1, 0);
   const minGw = Math.ceil(minInner / innerFrac) + 8;
+  const xTickSize = nG > 20 ? 10 : 12;
+  let maxXLab = 1;
+  for (let i = 0; i < groupLabels.length; i++) {
+    const raw = groupLabels[i] ?? "";
+    const lab = opt.xLabel ? opt.xLabel(raw, i) : raw;
+    if (lab.length > maxXLab) maxXLab = lab.length;
+  }
+  // −45° labels hang down-left; pad left/bottom so long names stay inside the viewBox.
+  const xLabPad = Math.min(200, Math.max(56, Math.ceil(maxXLab * xTickSize * 0.62)));
+  const L = (hasY ? 78 : 58) + Math.min(36, Math.ceil(xLabPad * 0.28));
+  const R = rotateLabs ? Math.max(28, Math.ceil(labW * Math.SQRT1_2 + 12)) : 28;
   const basePlotW = 920 - L - R;
   const plotW = Math.max(basePlotW, nG * minGw);
   const W = L + plotW + R;
   const gW = plotW / nG;
   const inner = gW * innerFrac;
   const barW = opt.single ? inner : Math.max(1, (inner - gap * (nStacks - 1)) / nStacks);
-  const yMax = opt.yMax > 0 ? opt.yMax : 1;
+  const T = rotateLabs ? Math.max(56, Math.ceil(labW * Math.SQRT1_2 + 20)) : 32;
+  const B = (hasX ? 22 : 8) + xLabPad;
+  const H = 360 + (T - 32) + (B - 44);
+  const plotH = H - T - B;
   const wide = plotW > basePlotW + 1;
 
   const svg = svgEl("svg", {
@@ -143,7 +162,7 @@ export function groupedBars(groupLabels: string[], series: BarSeries[], opt: Gro
   }
   if (hasX) {
     const xt = svgEl("text", {
-      x: String(L + plotW / 2), y: String(H - 10), fill: MUTED,
+      x: String(L + plotW / 2), y: String(H - 8), fill: MUTED,
       "font-size": "12", "text-anchor": "middle",
       "font-family": "ui-sans-serif, system-ui, sans-serif",
     });
@@ -236,10 +255,13 @@ export function groupedBars(groupLabels: string[], series: BarSeries[], opt: Gro
     }
     const labText = opt.xLabel ? opt.xLabel(label, gi) : label;
     if (labText) {
+      const cx = gx + gW / 2;
+      const cy = T + plotH + 12;
       const xLab = svgEl("text", {
-        x: String(gx + gW / 2), y: String(H - (hasX ? 32 : 16)), fill: INK,
-        "font-size": nG > 20 ? "10" : "13", "text-anchor": "middle",
+        x: String(cx), y: String(cy), fill: INK,
+        "font-size": String(xTickSize), "text-anchor": "end",
         "font-family": "ui-sans-serif, system-ui, sans-serif",
+        transform: `rotate(-45 ${cx} ${cy})`,
       });
       xLab.textContent = labText;
       svg.appendChild(xLab);
@@ -331,12 +353,17 @@ export function groupedBars(groupLabels: string[], series: BarSeries[], opt: Gro
       }
       const hTot = plotH * (total / yMax);
       if (!opt.noBarLabels && hTot > 14 && total > 0) {
+        const cx = x + barW / 2;
+        const cy = T + plotH - hTot - (rotateLabs ? 4 : 7);
         const tl = svgEl("text", {
-          x: String(x + barW / 2), y: String(T + plotH - hTot - 7),
+          x: String(cx), y: String(cy),
           fill: members.some((s) => s.hollow) ? MUTED : INK,
-          "font-size": "11", "text-anchor": "middle",
+          "font-size": rotateLabs ? "10" : "11",
+          "text-anchor": rotateLabs ? "start" : "middle",
           "font-family": "ui-sans-serif, system-ui, sans-serif",
+          "pointer-events": "none",
         });
+        if (rotateLabs) tl.setAttribute("transform", `rotate(-45 ${cx} ${cy})`);
         tl.textContent = opt.barFmt(total);
         svg.appendChild(tl);
       }
@@ -414,5 +441,185 @@ export function groupedBars(groupLabels: string[], series: BarSeries[], opt: Gro
     });
   }
 
+  return svg;
+}
+
+export type LinePoint = { x: number; y: number | null };
+
+export type LineSeries = {
+  name: string;
+  color: string;
+  points: LinePoint[];
+};
+
+export type LineOpt = {
+  xTitle?: string;
+  yTitle?: string;
+  yMin?: number;
+  yMax?: number;
+  xScale?: "linear" | "index";
+  yScale?: "linear" | "log";
+  yFmt: (v: number) => string;
+  tip: (name: string, x: number, y: number) => [string, string][];
+};
+
+function niceStep(span: number, count: number): number {
+  if (!(span > 0)) return 1;
+  return niceMax(span / Math.max(count, 1));
+}
+
+function logTicks(min: number, max: number): number[] {
+  if (!(min > 0) || !(max > min)) return [min];
+  const out: number[] = [];
+  let v = 10 ** Math.ceil(Math.log10(min) - 1e-9);
+  while (v <= max * 1.001) {
+    if (v >= min * 0.999) out.push(v);
+    v *= 10;
+  }
+  return out.length ? out : [min, max];
+}
+
+function axisTicks(min: number, max: number, count: number): number[] {
+  if (!(max > min)) return [min];
+  const step = niceStep(max - min, count);
+  const start = Math.ceil((min - step * 1e-9) / step) * step;
+  const out: number[] = [];
+  for (let v = start; v <= max + step * 1e-6; v += step) {
+    if (v >= min - step * 1e-6) out.push(v);
+  }
+  return out.length ? out : [min, max];
+}
+
+export function lineChart(series: LineSeries[], opt: LineOpt): SVGSVGElement {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const s of series) {
+    for (const p of s.points) {
+      xs.push(p.x);
+      if (p.y != null && Number.isFinite(p.y)) ys.push(p.y);
+    }
+  }
+  const xLo = xs.length ? Math.min(...xs) : 0;
+  const xHi = xs.length ? Math.max(...xs) : 1;
+  const yHiData = ys.length ? Math.max(...ys) : 1;
+  let yMin = opt.yMin ?? 0;
+  let yMax = opt.yMax ?? niceMax(Math.max(yHiData, yMin + 1));
+  if (!(yMax > yMin)) yMax = yMin + 1;
+  const xSeen = new Set<number>();
+  const xTicks: number[] = [];
+  for (const x of xs) {
+    if (xSeen.has(x)) continue;
+    xSeen.add(x);
+    xTicks.push(x);
+  }
+  xTicks.sort((a, b) => a - b);
+  const useIndex = opt.xScale === "index" && xTicks.length > 1;
+  const xPad = xHi > xLo ? (xHi - xLo) * 0.06 : 1;
+  const xMin = xLo - xPad;
+  const xMax = xHi + xPad;
+  const rank = new Map(xTicks.map((x, i) => [x, i]));
+  const L = opt.yTitle ? 58 : 46;
+  const R = 16;
+  const T = 14;
+  const B = opt.xTitle ? 46 : 32;
+  const W = 520;
+  const H = 280;
+  const plotW = W - L - R;
+  const plotH = H - T - B;
+  const sx = (x: number) => {
+    if (useIndex) {
+      const i = rank.get(x) ?? 0;
+      return L + (i / (xTicks.length - 1)) * plotW;
+    }
+    return L + ((x - xMin) / (xMax - xMin)) * plotW;
+  };
+  const sy = (y: number) => {
+    if (opt.yScale === "log") {
+      const lo = Math.log10(yMin);
+      const hi = Math.log10(yMax);
+      const t = (Math.log10(Math.max(y, yMin)) - lo) / (hi - lo);
+      return T + (1 - t) * plotH;
+    }
+    return T + (1 - (y - yMin) / (yMax - yMin)) * plotH;
+  };
+
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    role: "img",
+  }) as SVGSVGElement;
+  svg.appendChild(svgEl("rect", {
+    x: "0", y: "0", width: String(W), height: String(H), fill: PAPER,
+  }));
+
+  const yTicks = opt.yScale === "log" ? logTicks(yMin, yMax) : axisTicks(yMin, yMax, 4);
+  for (const tick of yTicks) {
+    const y = sy(tick);
+    svg.appendChild(svgEl("line", {
+      x1: String(L), x2: String(L + plotW), y1: String(y), y2: String(y),
+      stroke: GRID, "stroke-width": "1",
+    }));
+    const lab = svgEl("text", {
+      x: String(L - 8), y: String(y + 4), fill: MUTED,
+      "font-size": "11", "text-anchor": "end",
+    });
+    lab.textContent = opt.yFmt(tick);
+    svg.appendChild(lab);
+  }
+  if (opt.yTitle) {
+    const yl = svgEl("text", {
+      x: "16", y: String(T + plotH / 2), fill: MUTED,
+      "font-size": "11", "text-anchor": "middle",
+      transform: `rotate(-90 16 ${T + plotH / 2})`,
+    });
+    yl.textContent = opt.yTitle;
+    svg.appendChild(yl);
+  }
+
+  for (const tick of xTicks) {
+    const x = sx(tick);
+    const lab = svgEl("text", {
+      x: String(x), y: String(T + plotH + 16), fill: MUTED,
+      "font-size": "11", "text-anchor": "middle",
+    });
+    lab.textContent = Number.isInteger(tick) ? String(tick) : String(Math.round(tick * 100) / 100);
+    svg.appendChild(lab);
+  }
+  if (opt.xTitle) {
+    const xl = svgEl("text", {
+      x: String(L + plotW / 2), y: String(H - 8), fill: MUTED,
+      "font-size": "11", "text-anchor": "middle",
+    });
+    xl.textContent = opt.xTitle;
+    svg.appendChild(xl);
+  }
+  svg.appendChild(svgEl("line", {
+    x1: String(L), x2: String(L), y1: String(T), y2: String(T + plotH),
+    stroke: AXIS, "stroke-width": "1",
+  }));
+  svg.appendChild(svgEl("line", {
+    x1: String(L), x2: String(L + plotW), y1: String(T + plotH), y2: String(T + plotH),
+    stroke: AXIS, "stroke-width": "1",
+  }));
+
+  for (const s of series) {
+    const pts = s.points
+      .filter((p): p is { x: number; y: number } => p.y != null && Number.isFinite(p.y))
+      .slice()
+      .sort((a, b) => a.x - b.x);
+    if (pts.length >= 2) {
+      const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.x).toFixed(2)} ${sy(p.y).toFixed(2)}`).join(" ");
+      svg.appendChild(svgEl("path", {
+        d, fill: "none", stroke: s.color, "stroke-width": "2", "stroke-linejoin": "round",
+      }));
+    }
+    for (const p of pts) {
+      const c = svgEl("circle", {
+        cx: String(sx(p.x)), cy: String(sy(p.y)), r: "3.4",
+        fill: s.color, stroke: PAPER, "stroke-width": "1.2",
+      });
+      svg.appendChild(c);
+      bindTip(c, s.name, opt.tip(s.name, p.x, p.y));
+    }
+  }
   return svg;
 }
