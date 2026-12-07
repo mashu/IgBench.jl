@@ -38,7 +38,8 @@ const JFA = joinpath(FIX, "J.fasta")
     @test call_field_empty("") && call_field_empty("NA") && call_field_empty(".")
     names = metric_name.(default_metrics())
     @test names == ["allele", "call_present", "call_extra", "span_iou", "span_start",
-                    "span_end", "span_present"]
+                    "span_end", "span_present", "span_mae", "span_start_mae", "span_end_mae"]
+    @test "region_mae" in metric_name.(agreement_metrics())
 end
 
 @testset "spans" begin
@@ -179,6 +180,43 @@ end
     @test cp.j == 1.0
     pr = evaluate(SpanPresent(), pred_span, gold_span)
     @test pr.v == 0.5 && pr.d == 0.5 && pr.j == 1.0
+    gold_reg = [
+        CallRecord("a", "AAA", "V", "D", "J", Span(1, 10), Span(11, 15), Span(16, 20),
+                   "", EMPTY_SPAN,
+                   RegionSpans(Span(1, 3), Span(4, 5), Span(6, 7), Span(8, 9),
+                               Span(10, 12), Span(13, 15), Span(16, 18))),
+        CallRecord("b", "BBB", "V", "D", "J", Span(1, 10), Span(11, 15), Span(16, 20),
+                   "", EMPTY_SPAN,
+                   RegionSpans(Span(1, 2), EMPTY_SPAN, Span(3, 4), EMPTY_SPAN,
+                               Span(5, 6), Span(7, 9), Span(10, 12))),
+    ]
+    pred_reg = [
+        CallRecord("a", "AAA", "V", "D", "J", Span(1, 10), Span(11, 15), Span(16, 20),
+                   "", EMPTY_SPAN,
+                   RegionSpans(Span(1, 3), Span(4, 5), Span(6, 7), Span(8, 9),
+                               Span(10, 12), Span(13, 16), Span(16, 18))),
+        CallRecord("b", "BBB", "V", "D", "J", Span(1, 10), Span(11, 15), Span(16, 20),
+                   "", EMPTY_SPAN,
+                   RegionSpans(Span(1, 2), EMPTY_SPAN, Span(3, 5), EMPTY_SPAN,
+                               Span(5, 6), Span(7, 9), EMPTY_SPAN)),
+    ]
+    rex = evaluate(RegionExact(), pred_reg, gold_reg)
+    @test rex.fwr1 == 1.0 && rex.fwr1_n == 2
+    @test rex.cdr1 == 1.0 && rex.cdr1_n == 1
+    @test rex.fwr2 == 0.5 && rex.fwr2_n == 2
+    @test rex.cdr3 == 0.5 && rex.cdr3_n == 2
+    @test rex.fwr4 == 0.5 && rex.fwr4_n == 2
+    rst = evaluate(RegionStart(), pred_reg, gold_reg)
+    @test rst.cdr3 == 1.0
+    @test rst.fwr4 == 0.5
+    rmae = evaluate(RegionMae(), pred_reg, gold_reg)
+    @test rmae.fwr1 == 0.0
+    @test rmae.cdr3 ≈ 0.25  # |0|+|1| / 2 on first read only? wait both reads: (0.5 + 0)/2 = 0.25
+    @test rmae.fwr4 == 0.0  # only first scored (second pred empty → skip); first exact
+    @test rmae.fwr4_n == 1
+    @test span_mae(Span(1, 10), Span(1, 12)) == 1.0
+    @test span_start_mae(Span(5, 10), Span(1, 10)) == 4.0
+    @test isnan(span_mae(EMPTY_SPAN, Span(1, 10)))
     gold_extra = [
         CallRecord("a", "AAA", "V", "", "J"),
         CallRecord("b", "BBB", "V", "", "J"),

@@ -196,11 +196,10 @@ function tool_recipe(a::MiXCRAnnotator;
                          "--preset", a.preset,
                          "--species", a.species,
                          "--library", lib_name,
-                         "--dna",
+                         "--rna",
                          "--threads", string(a.threads),
                          "--write-all",
-                         "--assemble-clonotypes-by", a.assemble_by,
-                         "--trimming-quality-threshold", "0"]
+                         "--assemble-clonotypes-by", a.assemble_by]
     has_left = any(arg -> startswith(arg, "--rigid-left") || startswith(arg, "--floating-left"),
                    a.extra_args)
     has_right = any(arg -> startswith(arg, "--rigid-right") || startswith(arg, "--floating-right"),
@@ -210,7 +209,7 @@ function tool_recipe(a::MiXCRAnnotator;
     append!(align_parts, String.(a.extra_args))
     append!(align_parts, ["--force-overwrite", String(query), "alignments.vdjca"])
     timed = String[sh_join(align_parts)]
-    post = String[sh_join([bin, "exportAirr", "--force-overwrite",
+    post = String[sh_join([bin, "exportAirr", "--force-overwrite", "--from-alignment",
                            "alignments.vdjca", String(out)])]
     finalize_recipe(tool_name(a), a.threads, prep, timed, post,
                     "Wall clock = mixcr align only. buildLibrary + exportAirr are outside the clock. Needs MI_LICENSE / MI_LICENSE_FILE.")

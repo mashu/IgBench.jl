@@ -41,9 +41,6 @@ function annotate(a::SwiftIGAnnotator, sequences, ids, germline::GermlinePaths; 
     n = length(ids)
     length(sequences) == n || error("sequences/ids length mismatch")
     prepared = any(==("--prepared-reference"), a.extra_args)
-    if !prepared
-        isnothing(germline.d) && error("SwiftIGAnnotator requires a D germline FASTA path")
-    end
     bin = resolve_swiftig_bin(a)
     mktempdir() do dir
         query = joinpath(dir, "query.fasta")
@@ -61,7 +58,12 @@ function annotate(a::SwiftIGAnnotator, sequences, ids, germline::GermlinePaths; 
         if any(==("--prepared-reference"), a.extra_args)
             cmd = `$cmd -query $query -out $out_tsv -outfmt 19 -num_threads $(a.threads)`
         else
-            cmd = `$cmd -query $query -germline_db_V $(germline.v) -germline_db_D $(germline.d) -germline_db_J $(germline.j) -out $out_tsv -outfmt 19 -num_threads $(a.threads)`
+            # Light chains / some loci have no D (same as paper GenAIRR run_tools.sh).
+            cmd = `$cmd -query $query -germline_db_V $(germline.v)`
+            if !isnothing(germline.d) && isfile(germline.d) && filesize(germline.d) > 0
+                cmd = `$cmd -germline_db_D $(germline.d)`
+            end
+            cmd = `$cmd -germline_db_J $(germline.j) -out $out_tsv -outfmt 19 -num_threads $(a.threads)`
         end
         err = IOBuffer()
         success(pipeline(cmd, stderr = err)) ||

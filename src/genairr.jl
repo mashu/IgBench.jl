@@ -5,9 +5,12 @@ function genairr_panel_id(source::GenAIRRSource)
 end
 
 function genairr_germline_paths(source::GenAIRRSource)
+    dpath = joinpath(source.germline_dir, "D.fasta")
+    # Light-chain configs export an empty D.fasta; treat as absent.
+    d = (isfile(dpath) && filesize(dpath) > 0) ? dpath : nothing
     GermlinePaths(;
         v = joinpath(source.germline_dir, "V.fasta"),
-        d = joinpath(source.germline_dir, "D.fasta"),
+        d = d,
         j = joinpath(source.germline_dir, "J.fasta"),
     )
 end
@@ -28,8 +31,8 @@ end
 
 """Export V/D/J (+ aux) once into `source.germline_dir`."""
 function ensure_genairr_germline!(source::GenAIRRSource)
-    gp = genairr_germline_paths(source)
     stamp = joinpath(source.germline_dir, "manifest.txt")
+    gp = genairr_germline_paths(source)
     if isfile(gp.v) && isfile(gp.j) && isfile(stamp)
         return gp
     end
@@ -39,6 +42,8 @@ function ensure_genairr_germline!(source::GenAIRRSource)
         "--config", source.config,
         "--out-dir", source.germline_dir,
     ])
+    # Recompute after export (D may have been absent before the write).
+    gp = genairr_germline_paths(source)
     isfile(gp.v) && isfile(gp.j) ||
         error("GenAIRR export-germline did not write FASTA under $(source.germline_dir)")
     gp
@@ -59,6 +64,9 @@ function simulate_genairr_airr!(source::GenAIRRSource, out_path::AbstractString;
         "--flank3", string(source.flank3),
         "--out", String(out_path),
     ]
+    if !isempty(source.scenario)
+        push!(args, "--scenario", source.scenario)
+    end
     if source.productive_only
         push!(args, "--productive-only")
     else
@@ -79,7 +87,7 @@ function apply_constant_to_records(rows::Vector{CallRecord}, lib,
         out[i] = CallRecord(r.sequence_id, placed.sequence,
                             r.v_call, r.d_call, r.j_call,
                             r.v_span, r.d_span, r.j_span,
-                            placed.allele, placed.span)
+                            placed.allele, placed.span, r.regions)
     end
     out
 end
@@ -110,7 +118,7 @@ function load_panel(p::GenAIRRPanel)
     for i in eachindex(rows)
         r = rows[i]
         renamed[i] = CallRecord("$(p.id)_$i", r.sequence, r.v_call, r.d_call, r.j_call,
-                                r.v_span, r.d_span, r.j_span, r.c_call, r.c_span)
+                                r.v_span, r.d_span, r.j_span, r.c_call, r.c_span, r.regions)
     end
     gold = apply_constant_to_records(renamed, src.constant, src.seed)
     names = germline_allele_names(gp)
@@ -136,6 +144,7 @@ function load_panel(p::GenAIRRPanel)
         "genairr_config" => src.config,
         "shm_rate" => src.shm_rate,
         "indel_p" => src.indel_p,
+        "scenario" => src.scenario,
         "mutation_model" => src.mutation_model,
         "flank3" => src.flank3,
         "germline_dir" => src.germline_dir,

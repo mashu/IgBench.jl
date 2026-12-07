@@ -116,7 +116,7 @@ function align_vdj_records(parsed::Vector{CallRecord}, ids, sequences)
             out[i] = CallRecord(key, sequences[i], "", "", "")
         else
             out[i] = CallRecord(key, sequences[i], r.v_call, r.d_call, r.j_call,
-                                r.v_span, r.d_span, r.j_span)
+                                r.v_span, r.d_span, r.j_span, r.c_call, r.c_span, r.regions)
         end
     end
     out

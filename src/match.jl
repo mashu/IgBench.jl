@@ -127,3 +127,28 @@ end
 
 """Alias for [`span_end`](@ref) (interval end, not a stop codon)."""
 span_stop(pred::Span, gold::Span) = span_end(pred, gold)
+
+"""
+Absolute start error in nucleotides.
+
+Empty gold → `NaN` (skip). Empty pred → `NaN` (skip; not a distance).
+"""
+function span_start_mae(pred::Span, gold::Span)
+    isempty(gold) && return NaN
+    isempty(pred) && return NaN
+    Float64(abs(pred.start - gold.start))
+end
+
+"""Absolute end error in nucleotides. Empty gold/pred → `NaN` (skip)."""
+function span_end_mae(pred::Span, gold::Span)
+    isempty(gold) && return NaN
+    isempty(pred) && return NaN
+    Float64(abs(pred.stop - gold.stop))
+end
+
+"""Mean of absolute start and end errors (nt). Empty gold/pred → `NaN` (skip)."""
+function span_mae(pred::Span, gold::Span)
+    isempty(gold) && return NaN
+    isempty(pred) && return NaN
+    (abs(pred.start - gold.start) + abs(pred.stop - gold.stop)) / 2
+end

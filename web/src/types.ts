@@ -4,13 +4,29 @@ export type MetricRow = {
   ref: string;
   metric: string;
   species?: string;
-  v: number;
-  d: number;
-  j: number;
+  v?: number;
+  d?: number;
+  j?: number;
+  c?: number;
   n: number;
   v_n?: number;
   d_n?: number;
   j_n?: number;
+  c_n?: number;
+  fwr1?: number;
+  cdr1?: number;
+  fwr2?: number;
+  cdr2?: number;
+  fwr3?: number;
+  cdr3?: number;
+  fwr4?: number;
+  fwr1_n?: number;
+  cdr1_n?: number;
+  fwr2_n?: number;
+  cdr2_n?: number;
+  fwr3_n?: number;
+  cdr3_n?: number;
+  fwr4_n?: number;
 };
 
 export type TimingRow = {
@@ -28,6 +44,7 @@ export type PanelMeta = {
   n?: number;
   kind?: string;
   has_gold?: boolean;
+  constant_alleles?: number;
   sim_fasta?: string;
   sim_airr?: string;
   germline_fasta?: string;

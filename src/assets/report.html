@@ -79,10 +79,15 @@ window.IGBENCH = __IGBENCH_DATA__;
   var http = location.protocol === "http:" || location.protocol === "https:";
   if (http) {
     var base = location.href.replace(/report\.html$/i, "");
-    hint.innerHTML = "Open this run in the viewer: <a href=\"" + pages + "?run=" +
-      encodeURIComponent(base) + "\">" + pages + "?run=…</a><br>Or <code>cd web && npm run dev</code> and pass the same <code>?run=</code>.";
+    hint.innerHTML = "This page is scores tables only (no plots). Open the WASM viewer: " +
+      "<code>cd web && npm run preview</code>, then " +
+      "<a href=\"http://127.0.0.1:4173/?run=" + encodeURIComponent(base) +
+      "\">http://127.0.0.1:4173/?run=…</a> " +
+      "(or Pages <a href=\"" + pages + "?run=" + encodeURIComponent(base) + "\">" + pages + "</a> after deploy).";
   } else {
-    hint.innerHTML = "This <code>file://</code> page has scores only. Serve the run with <code>IgBench.serve(path)</code> or open the folder in the WASM viewer (<code>cd web && npm run dev</code>).";
+    hint.innerHTML = "This <code>file://</code> page has scores tables only — no MAE/accuracy plots. " +
+      "Serve the run (<code>IgBench.serve(path)</code>) and open " +
+      "<code>http://127.0.0.1:4173/?run=http://127.0.0.1:8765/…</code>, or use <strong>Open run folder</strong> in the local WASM viewer.";
   }
   function pct(x) {
     var n = Number(x);
@@ -93,16 +98,16 @@ window.IGBENCH = __IGBENCH_DATA__;
     t.querySelector("thead").innerHTML = "<tr>" + headers.map(function (h) { return "<th>" + h + "</th>"; }).join("") + "</tr>";
     t.querySelector("tbody").innerHTML = rows.map(function (cells) {
       return "<tr>" + cells.map(function (c, i) {
-        return "<td class=\"" + (i >= headers.length - 4 ? "num" : "") + "\">" + c + "</td>";
+        return "<td class=\"" + (i >= 3 ? "num" : "") + "\">" + c + "</td>";
       }).join("") + "</tr>";
     }).join("");
   }
   var metrics = (D.metrics || []).filter(function (r) {
     return r.ref === "sim" || r.ref === ":sim" || r.ref === ":gold" || r.ref == null;
   });
-  fill("metrics", ["panel", "tool", "metric", "V", "D", "J", "n"],
+  fill("metrics", ["panel", "tool", "metric", "V", "D", "J", "C", "n"],
     metrics.map(function (r) {
-      return [r.panel, r.pred, r.metric, pct(r.v), pct(r.d), pct(r.j), String(r.n)];
+      return [r.panel, r.pred, r.metric, pct(r.v), pct(r.d), pct(r.j), pct(r.c), String(r.n)];
     }));
   fill("timing", ["panel", "tool", "wall_s", "n", "seq/s"],
     (D.timing || []).map(function (t) {

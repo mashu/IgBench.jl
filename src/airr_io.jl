@@ -2,6 +2,16 @@
 
 using CodecZlib: GzipDecompressorStream, GzipCompressorStream
 
+const REGION_AIRR_COLUMNS = (
+    "fwr1_start", "fwr1_end",
+    "cdr1_start", "cdr1_end",
+    "fwr2_start", "fwr2_end",
+    "cdr2_start", "cdr2_end",
+    "fwr3_start", "fwr3_end",
+    "cdr3_start", "cdr3_end",
+    "fwr4_start", "fwr4_end",
+)
+
 const AIRR_COLUMNS = (
     "sequence_id", "sequence",
     "v_call", "d_call", "j_call",
@@ -9,7 +19,59 @@ const AIRR_COLUMNS = (
     "d_sequence_start", "d_sequence_end",
     "j_sequence_start", "j_sequence_end",
     "c_call", "c_sequence_start", "c_sequence_end",
+    REGION_AIRR_COLUMNS...,
 )
+
+function airr_region_span(col::Dict, cols, name::AbstractString)
+    s = get(col, "$(name)_start", 0)
+    e = get(col, "$(name)_end", 0)
+    (s == 0 || e == 0) && return EMPTY_SPAN
+    airr_span_field(cols[s], cols[e])
+end
+
+"""Locate `sub` on `seq` as a 1-based inclusive span (first match)."""
+function span_from_subsequence(seq::AbstractString, sub::AbstractString)
+    isempty(sub) && return EMPTY_SPAN
+    r = findfirst(sub, seq)
+    isnothing(r) && return EMPTY_SPAN
+    Span(first(r), last(r))
+end
+
+function airr_region_sequence(col::Dict, cols, name::AbstractString)
+    i = get(col, String(name), 0)
+    i == 0 && return ""
+    s = cols[i]
+    (s == "NA" || s == ".") ? "" : s
+end
+
+function resolve_region_span(col::Dict, cols, seq::AbstractString, name::AbstractString)
+    sp = airr_region_span(col, cols, name)
+    !isempty(sp) && return sp
+    # MiXCR (and some exporters) emit region NT without start/end — recover coords.
+    span_from_subsequence(seq, airr_region_sequence(col, cols, name))
+end
+
+function read_region_spans(col::Dict, cols, seq::AbstractString)
+    RegionSpans(
+        resolve_region_span(col, cols, seq, "fwr1"),
+        resolve_region_span(col, cols, seq, "cdr1"),
+        resolve_region_span(col, cols, seq, "fwr2"),
+        resolve_region_span(col, cols, seq, "cdr2"),
+        resolve_region_span(col, cols, seq, "fwr3"),
+        resolve_region_span(col, cols, seq, "cdr3"),
+        resolve_region_span(col, cols, seq, "fwr4"),
+    )
+end
+
+function region_airr_values(r::RegionSpans)
+    (span_start_str(r.fwr1), span_end_str(r.fwr1),
+     span_start_str(r.cdr1), span_end_str(r.cdr1),
+     span_start_str(r.fwr2), span_end_str(r.fwr2),
+     span_start_str(r.cdr2), span_end_str(r.cdr2),
+     span_start_str(r.fwr3), span_end_str(r.fwr3),
+     span_start_str(r.cdr3), span_end_str(r.cdr3),
+     span_start_str(r.fwr4), span_end_str(r.fwr4))
+end
 
 function open_airr_read(path::AbstractString)
     endswith(lowercase(path), ".gz") ?
@@ -100,6 +162,7 @@ function read_airr_calls(path::AbstractString;
                 (js == 0 || je == 0) ? EMPTY_SPAN : airr_span_field(cols[js], cols[je]),
                 has_c && !(getc("c_call") in ("", "NA", ".")) ? getc("c_call") : "",
                 (cs == 0 || ce == 0) ? EMPTY_SPAN : airr_span_field(cols[cs], cols[ce]),
+                read_region_spans(col, cols, seq),
             )
             push!(records, rec)
             !isnothing(max_rows) && length(records) >= Int(max_rows) && break
@@ -124,8 +187,11 @@ function write_fasta_calls(path::AbstractString, rows::AbstractVector{CallRecord
             print(io, fasta_span_tag("v_span", r.v_span),
                       fasta_span_tag("d_span", r.d_span),
                       fasta_span_tag("j_span", r.j_span),
-                      fasta_span_tag("c_span", r.c_span),
-                      '\n', r.sequence, '\n')
+                      fasta_span_tag("c_span", r.c_span))
+            for name in REGION_NAMES
+                print(io, fasta_span_tag(String(name), region_span(r, name)))
+            end
+            print(io, '\n', r.sequence, '\n')
         end
     end
     path
@@ -143,6 +209,7 @@ function write_airr_calls(path::AbstractString, rows::AbstractVector{CallRecord}
                 span_start_str(r.d_span), span_end_str(r.d_span),
                 span_start_str(r.j_span), span_end_str(r.j_span),
                 r.c_call, span_start_str(r.c_span), span_end_str(r.c_span),
+                region_airr_values(r.regions)...,
             ), '\t'))
         end
     end
@@ -155,6 +222,7 @@ const JOINED_CALL_FIELDS = (
     "d_sequence_start", "d_sequence_end",
     "j_sequence_start", "j_sequence_end",
     "c_call", "c_sequence_start", "c_sequence_end",
+    REGION_AIRR_COLUMNS...,
 )
 
 function source_call_values(r::CallRecord)
@@ -162,7 +230,8 @@ function source_call_values(r::CallRecord)
      span_start_str(r.v_span), span_end_str(r.v_span),
      span_start_str(r.d_span), span_end_str(r.d_span),
      span_start_str(r.j_span), span_end_str(r.j_span),
-     r.c_call, span_start_str(r.c_span), span_end_str(r.c_span))
+     r.c_call, span_start_str(r.c_span), span_end_str(r.c_span),
+     region_airr_values(r.regions)...)
 end
 
 function joined_call_headers(sources::AbstractVector{<:AbstractString})

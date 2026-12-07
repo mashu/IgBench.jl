@@ -47,6 +47,7 @@ include("defaults.jl")
 
 export
     Span, EMPTY_SPAN, GermlinePaths, CallRecord, MetricValue,
+    RegionSpans, EMPTY_REGIONS, REGION_NAMES, RegionMetricValue, region_span,
     ConstantAllele, ConstantLibrary, PlacedConstant,
     load_constant_alleles, write_constant_fasta, place_constant,
     AirrSource, SimSource, GenAIRRSource, DatasetManifest, manifest_to_dict,
@@ -58,6 +59,9 @@ export
     tool_recipe, format_tool_commands,
     AbstractMetric, metric_name, evaluate,
     AlleleAccuracy, CallPresent, CallExtra, SpanIoU, SpanExact, SpanStart, SpanEnd, SpanStop, SpanPresent,
+    SpanMae, SpanStartMae, SpanEndMae,
+    RegionIoU, RegionExact, RegionStart, RegionEnd, RegionPresent,
+    RegionMae, RegionStartMae, RegionEndMae,
     default_metrics, agreement_metrics, call_metrics, call_records,
     TimingSpec, TimingResult, time_annotate, annotate_timed,
     RunMode, DiagnosticMode, FullReportMode, mode_name,
@@ -72,6 +76,7 @@ export
     parse_allele_calls, normalize_allele, allele_gene, call_field_empty,
     primary_allele_call, allele_score,
     span_iou, span_exact, span_start, span_end, span_stop,
+    span_mae, span_start_mae, span_end_mae,
     SPAN_SAMPLE_N, semiglobal_align, overlap_align, query_germline_msa,
     span_gallery, span_gallery_cell,
     germline_allele_names, validate_gold_calls!,

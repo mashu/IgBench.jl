@@ -11,10 +11,12 @@ Requires a MiXCR license via `ENV["MI_LICENSE"]` or `ENV["MI_LICENSE_FILE"]`
 (`buildLibrary`) is the caller's responsibility — pass a prepared `library`
 name or path (same pattern as SwiftIG prepared-reference).
 
-MiXCR ≥4.7 requires `--preset` and (for generic presets)
-`--assemble-clonotypes-by`. Defaults match IgSim-style DNA V–J reads with
-unread 5′/3′ flanks (`--floating-left-alignment-boundary`,
-`--floating-right-alignment-boundary J`, `--trimming-quality-threshold 0`).
+MiXCR ≥4.7 `generic-amplicon` requires material (`--rna`/`--dna`), left/right
+alignment boundaries, and `--assemble-clonotypes-by` even for align-only runs
+(we never run `assemble`; the flag only satisfies preset validation).
+Default material is `--rna` (enables CExon1 C calling). Boundaries default to
+floating left and floating right J unless `extra_args` sets them (IGH+C panels
+pass `--floating-right-alignment-boundary C`).
 AIRR `sequence_id` values are remapped from MiXCR `read.N` indices back to
 the input ids (order-preserving).
 """
@@ -109,24 +111,24 @@ function remap_mixcr_records(parsed::Vector{CallRecord}, ids, sequences)
         key = String(ids[i])
         r = get(by_id, key, nothing)
         isnothing(r) || (out[i] = CallRecord(key, sequences[i], r.v_call, r.d_call, r.j_call,
-                                             r.v_span, r.d_span, r.j_span, r.c_call, r.c_span); continue)
+                                             r.v_span, r.d_span, r.j_span, r.c_call, r.c_span,
+                                             r.regions); continue)
         r = get(by_id, "read.$(i - 1)", nothing)
         isnothing(r) && continue
         out[i] = CallRecord(key, sequences[i], r.v_call, r.d_call, r.j_call,
-                            r.v_span, r.d_span, r.j_span, r.c_call, r.c_span)
+                            r.v_span, r.d_span, r.j_span, r.c_call, r.c_span, r.regions)
     end
     out
 end
 
 function mixcr_align_cmd(a::MiXCRAnnotator, bin::AbstractString, lib_name::AbstractString,
                          query::AbstractString, vdjca::AbstractString)
-    align = `$bin align --preset $(a.preset) --species $(a.species) --library $lib_name --dna --threads $(a.threads) --write-all --assemble-clonotypes-by $(a.assemble_by) --trimming-quality-threshold 0`
+    # Required generic-amplicon mixins only (--rna enables C; no trim override).
+    align = `$bin align --preset $(a.preset) --species $(a.species) --library $lib_name --rna --threads $(a.threads) --write-all --assemble-clonotypes-by $(a.assemble_by)`
     has_left = any(arg -> startswith(arg, "--rigid-left") || startswith(arg, "--floating-left"),
                    a.extra_args)
     has_right = any(arg -> startswith(arg, "--rigid-right") || startswith(arg, "--floating-right"),
                     a.extra_args)
-    # Unread flanks on both ends: floating, not a rigid V start. The right gene
-    # is J unless the caller passes a C boundary (reads that continue into C).
     has_left || (align = `$align --floating-left-alignment-boundary`)
     has_right || (align = `$align --floating-right-alignment-boundary J`)
     for arg in a.extra_args
@@ -160,7 +162,8 @@ function annotate(a::MiXCRAnnotator, sequences, ids, germline::GermlinePaths; kw
         err = IOBuffer()
         success(pipeline(Cmd(align; dir = dir), stderr = err)) ||
             error("mixcr align failed:\n$(String(take!(err)))")
-        export_cmd = `$bin exportAirr --force-overwrite $vdjca $out_tsv`
+        # --from-alignment fills AIRR fwr/cdr sequences and coordinates.
+        export_cmd = `$bin exportAirr --force-overwrite --from-alignment $vdjca $out_tsv`
         err2 = IOBuffer()
         success(pipeline(Cmd(export_cmd; dir = dir), stderr = err2)) ||
             error("mixcr exportAirr failed:\n$(String(take!(err2)))")

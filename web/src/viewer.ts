@@ -123,6 +123,20 @@ const TEMPLATE = `
       <div class="legend" id="span-score-legend"></div>
       <div class="kpis" id="span-score-kpis"></div>
     </section>
+    <section id="span-mae-chart" class="hero" hidden>
+      <div class="hero-top">
+        <div>
+          <h2 id="span-mae-title">Position MAE vs sim</h2>
+          <p class="blurb" id="span-mae-blurb">Mean absolute error (MAE) of V/D/J start and end versus sim (nt; lower is better). Empty predictions are skipped.</p>
+        </div>
+        <div class="panel-tools">
+          <button type="button" class="link chart-svg" data-plot="span-mae-plot" data-legend="span-mae-legend" data-stem="span-mae-vs-sim">Export SVG</button>
+        </div>
+      </div>
+      <div class="chart" id="span-mae-plot"></div>
+      <div class="legend" id="span-mae-legend"></div>
+      <div class="kpis" id="span-mae-kpis"></div>
+    </section>
     <section id="agree-chart" class="hero" hidden>
       <div class="hero-top">
         <div>
@@ -150,6 +164,48 @@ const TEMPLATE = `
       <div class="chart" id="span-agree-plot"></div>
       <div class="legend" id="span-agree-legend"></div>
       <div class="kpis" id="span-agree-kpis"></div>
+    </section>
+    <section id="span-agree-mae-chart" class="hero" hidden>
+      <div class="hero-top">
+        <div>
+          <h2 id="span-agree-mae-title">Position MAE vs IgBLAST</h2>
+          <p class="blurb" id="span-agree-mae-blurb">MAE of V/D/J start and end versus IgBLAST-aux (nt; lower is better). Empty predictions are skipped.</p>
+        </div>
+        <div class="panel-tools">
+          <button type="button" class="link chart-svg" data-plot="span-agree-mae-plot" data-legend="span-agree-mae-legend" data-stem="span-mae-vs-igblast">Export SVG</button>
+        </div>
+      </div>
+      <div class="chart" id="span-agree-mae-plot"></div>
+      <div class="legend" id="span-agree-mae-legend"></div>
+      <div class="kpis" id="span-agree-mae-kpis"></div>
+    </section>
+    <section id="region-agree-chart" class="hero" hidden>
+      <div class="hero-top">
+        <div>
+          <h2 id="region-agree-title">FWR/CDR agreement vs IgBLAST</h2>
+          <p class="blurb" id="region-agree-blurb">Exact IMGT FWR/CDR interval match versus IgBLAST-aux (simulators do not ship gold region coordinates).</p>
+        </div>
+        <div class="panel-tools">
+          <button type="button" class="link chart-svg" data-plot="region-agree-plot" data-legend="region-agree-legend" data-stem="region-vs-igblast">Export SVG</button>
+        </div>
+      </div>
+      <div class="chart" id="region-agree-plot"></div>
+      <div class="legend" id="region-agree-legend"></div>
+      <div class="kpis" id="region-agree-kpis"></div>
+    </section>
+    <section id="region-mae-chart" class="hero" hidden>
+      <div class="hero-top">
+        <div>
+          <h2 id="region-mae-title">FWR/CDR MAE vs IgBLAST</h2>
+          <p class="blurb" id="region-mae-blurb">MAE of FWR/CDR start and end versus IgBLAST-aux (nt; lower is better). Near misses (e.g. off by 3) stay visible unlike exact match.</p>
+        </div>
+        <div class="panel-tools">
+          <button type="button" class="link chart-svg" data-plot="region-mae-plot" data-legend="region-mae-legend" data-stem="region-mae-vs-igblast">Export SVG</button>
+        </div>
+      </div>
+      <div class="chart" id="region-mae-plot"></div>
+      <div class="legend" id="region-mae-legend"></div>
+      <div class="kpis" id="region-mae-kpis"></div>
     </section>
     <section id="miss-call-chart" class="hero" hidden>
       <div class="hero-top">
@@ -390,6 +446,13 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     if (meta && meta.has_gold === false) return false;
     return metrics.some((r) => r.panel === panel && r.ref === "sim");
   };
+  /** True when the panel simulated / scored a constant region (C stubs present). */
+  const panelHasC = (panel: string) => {
+    const meta = report.panels[panel];
+    if (typeof meta?.constant_alleles === "number" && meta.constant_alleles > 0) return true;
+    return metrics.some((r) => r.panel === panel && typeof r.c_n === "number" && r.c_n > 0);
+  };
+  const anyPanelHasC = (which: string[]) => which.some((p) => panelHasC(p));
   const agreementRef = (panel: string): string | null => {
     const rows = metrics.filter((r) => r.panel === panel && r.metric === "allele" && r.ref !== "sim");
     if (!rows.length) return null;
@@ -552,7 +615,7 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       downloadSvg(`${tag}.svg`, svg, legend);
     });
   });
-  const metricCols = ["panel", "pred", "ref", "metric", "species", "v", "d", "j", "n", "v_n", "d_n", "j_n"];
+  const metricCols = ["panel", "pred", "ref", "metric", "species", "v", "d", "j", "c", "n", "v_n", "d_n", "j_n", "c_n"];
   const timingCols = ["panel", "tool", "species", "wall_s", "n_sequences", "seq_per_s"];
   const saveTsv = (rel: string, cols: string[], rows: Record<string, unknown>[]) => {
     const local = () => downloadText(rel, rowsToTsv(cols, rows));
@@ -831,11 +894,12 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       return;
     }
     $(host, "allele-chart").hidden = false;
-    const groups = [
-      { key: "v" as const, label: "V allele" },
-      { key: "d" as const, label: "D allele" },
-      { key: "j" as const, label: "J allele" },
+    const groups: { key: "v" | "d" | "j" | "c"; label: string }[] = [
+      { key: "v", label: "V allele" },
+      { key: "d", label: "D allele" },
+      { key: "j", label: "J allele" },
     ];
+    if (anyPanelHasC(which)) groups.push({ key: "c", label: "C allele" });
     const specs = toolPanelSeries(tools, which);
     const series: BarSeries[] = specs.map((s) => {
       const row = rows.find((r) => r.pred === s.tool && r.panel === s.panel);
@@ -891,11 +955,12 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     section.hidden = false;
     $(host, titleId).textContent = title;
     $(host, blurbId).textContent = blurb.replace("PANEL", panelPhraseFor(which));
-    const groups = [
-      { key: "v" as const, label: "V" },
-      { key: "d" as const, label: "D" },
-      { key: "j" as const, label: "J" },
+    const groups: { key: "v" | "d" | "j" | "c"; label: string }[] = [
+      { key: "v", label: "V" },
+      { key: "d", label: "D" },
+      { key: "j", label: "J" },
     ];
+    if (anyPanelHasC(which)) groups.push({ key: "c", label: "C" });
     const specs = toolPanelSeries(predTools, which);
     const series: BarSeries[] = specs.map((s) => {
       const row = rows.find((r) => r.pred === s.tool && r.panel === s.panel);
@@ -930,6 +995,12 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     return null;
   }
 
+  function spanMaeEdgeOf(metric: string): "start" | "end" | null {
+    if (metric === "span_start_mae") return "start";
+    if (metric === "span_end_mae") return "end";
+    return null;
+  }
+
   function renderSpanScoreChart(sectionId: string, plotId: string, legendId: string,
                                 kpisId: string, titleId: string, blurbId: string,
                                 title: string, blurb: string,
@@ -951,8 +1022,10 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       (vsSim && chartPanels.some((p) => !hasSim(p))
         ? " Agreement-only panels (no sim gold) are omitted here."
         : "");
-    const groups: { loc: "v" | "d" | "j"; edge: "start" | "end"; label: string }[] = [];
-    for (const loc of ["v", "d", "j"] as const) {
+    const loci: Array<"v" | "d" | "j" | "c"> = ["v", "d", "j"];
+    if (anyPanelHasC(which)) loci.push("c");
+    const groups: { loc: "v" | "d" | "j" | "c"; edge: "start" | "end"; label: string }[] = [];
+    for (const loc of loci) {
       for (const edge of ["start", "end"] as const) {
         groups.push({ loc, edge, label: `${loc.toUpperCase()} ${edge}` });
       }
@@ -984,11 +1057,200 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
     fillLegend($(host, legendId), series);
   }
 
+  function renderSpanMaeChart(sectionId: string, plotId: string, legendId: string,
+                              kpisId: string, titleId: string, blurbId: string,
+                              title: string, blurb: string,
+                              keep: (r: MetricRow) => boolean,
+                              vsSim = false): void {
+    const section = $(host, sectionId);
+    const candidate = vsSim ? simChartPanels() : chartPanels;
+    const rows = metrics.filter((r) => candidate.includes(r.panel) && keep(r) && spanMaeEdgeOf(r.metric));
+    const which = candidate.filter((p) => rows.some((r) => r.panel === p));
+    const predTools = tools.filter((t) => rows.some((r) => r.pred === t && r.ref !== t));
+    if (!rows.length || !predTools.length || !which.length) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    const labs = which.map((p) => panelLabel(report, p));
+    const refs = unique(which.map((p) => agreementRef(p)).filter((r): r is string => !!r));
+    const refLab = vsSim ? "sim" : (refs.length === 1 ? refs[0]! : refs.join("/") || "ref");
+    $(host, titleId).textContent = title + (labs.length ? ` — ${labs.join(", ")}` : "");
+    $(host, blurbId).textContent = blurb.replace("PANEL", panelPhraseFor(which)) +
+      (vsSim && chartPanels.some((p) => !hasSim(p))
+        ? " Agreement-only panels (no sim gold) are omitted here."
+        : "");
+    const loci: Array<"v" | "d" | "j" | "c"> = ["v", "d", "j"];
+    if (anyPanelHasC(which)) loci.push("c");
+    const groups: { loc: "v" | "d" | "j" | "c"; edge: "start" | "end"; label: string }[] = [];
+    for (const loc of loci) {
+      for (const edge of ["start", "end"] as const) {
+        groups.push({ loc, edge, label: `${loc.toUpperCase()} ${edge}` });
+      }
+    }
+    const specs = toolPanelSeries(predTools, which);
+    const series: BarSeries[] = specs.map((s) => ({
+      name: s.name,
+      color: s.color,
+      values: groups.map((g) => {
+        const row = rows.find((r) => r.pred === s.tool && r.panel === s.panel && spanMaeEdgeOf(r.metric) === g.edge && r.ref !== s.tool);
+        const v = row?.[g.loc];
+        return typeof v === "number" && Number.isFinite(v) ? v : null;
+      }),
+    }));
+    let yMax = 1;
+    for (const s of series) {
+      for (const v of s.values) {
+        if (v != null && v > yMax) yMax = v;
+      }
+    }
+    yMax = Math.max(1, Math.ceil(yMax));
+    const kpis = $(host, kpisId);
+    kpis.replaceChildren();
+    specs.forEach((s, i) => {
+      const vStart = series[i]?.values[0];
+      if (vStart == null) return;
+      kpis.appendChild(kpiEl(`${vStart.toFixed(2)} nt`, `${s.name} V start`));
+    });
+    $(host, plotId).replaceChildren(groupedBars(groups.map((g) => g.label), series, {
+      yMax,
+      yTitle: `MAE (nt) vs ${refLab}`,
+      xTitle: "locus · edge",
+      tickFmt: (v) => `${v}`,
+      barFmt: (v) => `${v.toFixed(2)}`,
+    }));
+    fillLegend($(host, legendId), series);
+  }
+
+  function regionAgreeRows(metricName: string): MetricRow[] {
+    const agreePanels = chartPanels.filter((p) => agreementRef(p));
+    return metrics.filter((r) => {
+      const ref = agreementRef(r.panel);
+      return !!ref && r.ref === ref && r.metric === metricName && agreePanels.includes(r.panel);
+    });
+  }
+
+  function renderRegionAgreeChart(): void {
+    const section = $(host, "region-agree-chart");
+    const regionKeys = ["fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4"] as const;
+    const rows = regionAgreeRows("region_exact");
+    const which = chartPanels.filter((p) => rows.some((r) => r.panel === p));
+    const predTools = tools.filter((t) => rows.some((r) => r.pred === t && r.ref !== t));
+    if (!rows.length || !predTools.length || !which.length) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    const refs = unique(which.map((p) => agreementRef(p)).filter((r): r is string => !!r));
+    const refLab = refs.length === 1 ? refs[0]! : refs.join("/");
+    const labs = which.map((p) => panelLabel(report, p));
+    $(host, "region-agree-title").textContent =
+      `FWR/CDR agreement vs ${refLab}` + (labs.length ? ` — ${labs.join(", ")}` : "");
+    $(host, "region-agree-blurb").textContent =
+      `Exact IMGT FWR/CDR interval match versus ${refLab}` +
+      panelPhraseFor(which) +
+      ". Simulators do not provide gold region coordinates, so IgBLAST-aux is the reference.";
+    const specs = toolPanelSeries(predTools, which);
+    const series: BarSeries[] = specs.map((s) => {
+      const row = rows.find((r) => r.pred === s.tool && r.panel === s.panel);
+      return {
+        name: s.name,
+        color: s.color,
+        values: regionKeys.map((k) => {
+          const v = row?.[k];
+          return typeof v === "number" && Number.isFinite(v) ? v : null;
+        }),
+      };
+    });
+    const kpis = $(host, "region-agree-kpis");
+    kpis.replaceChildren();
+    specs.forEach((s, i) => {
+      const v = series[i]?.values[5]; // CDR3
+      if (v == null) return;
+      kpis.appendChild(kpiEl(pct(v), `${s.name} CDR3`));
+    });
+    $(host, "region-agree-plot").replaceChildren(groupedBars(
+      ["FWR1", "CDR1", "FWR2", "CDR2", "FWR3", "CDR3", "FWR4"],
+      series,
+      {
+        yMax: 1,
+        yTitle: `exact match vs ${refLab}`,
+        xTitle: "region",
+        tickFmt: (v) => `${Math.round(v * 100)}%`,
+        barFmt: (v) => `${(v * 100).toFixed(1)}%`,
+      },
+    ));
+    fillLegend($(host, "region-agree-legend"), series);
+  }
+
+  function renderRegionMaeChart(): void {
+    const section = $(host, "region-mae-chart");
+    const regionKeys = ["fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4"] as const;
+    const rows = regionAgreeRows("region_mae");
+    const which = chartPanels.filter((p) => rows.some((r) => r.panel === p));
+    const predTools = tools.filter((t) => rows.some((r) => r.pred === t && r.ref !== t));
+    if (!rows.length || !predTools.length || !which.length) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    const refs = unique(which.map((p) => agreementRef(p)).filter((r): r is string => !!r));
+    const refLab = refs.length === 1 ? refs[0]! : refs.join("/");
+    const labs = which.map((p) => panelLabel(report, p));
+    $(host, "region-mae-title").textContent =
+      `FWR/CDR MAE vs ${refLab}` + (labs.length ? ` — ${labs.join(", ")}` : "");
+    $(host, "region-mae-blurb").textContent =
+      `MAE of FWR/CDR start and end (nt) versus ${refLab}` +
+      panelPhraseFor(which) +
+      ". Lower is better; empty predictions are skipped.";
+    const specs = toolPanelSeries(predTools, which);
+    const series: BarSeries[] = specs.map((s) => {
+      const row = rows.find((r) => r.pred === s.tool && r.panel === s.panel);
+      return {
+        name: s.name,
+        color: s.color,
+        values: regionKeys.map((k) => {
+          const v = row?.[k];
+          return typeof v === "number" && Number.isFinite(v) ? v : null;
+        }),
+      };
+    });
+    let yMax = 1;
+    for (const s of series) {
+      for (const v of s.values) {
+        if (v != null && v > yMax) yMax = v;
+      }
+    }
+    yMax = Math.max(1, Math.ceil(yMax));
+    const kpis = $(host, "region-mae-kpis");
+    kpis.replaceChildren();
+    specs.forEach((s, i) => {
+      const v = series[i]?.values[5]; // CDR3
+      if (v == null) return;
+      kpis.appendChild(kpiEl(`${v.toFixed(2)} nt`, `${s.name} CDR3`));
+    });
+    $(host, "region-mae-plot").replaceChildren(groupedBars(
+      ["FWR1", "CDR1", "FWR2", "CDR2", "FWR3", "CDR3", "FWR4"],
+      series,
+      {
+        yMax,
+        yTitle: `MAE (nt) vs ${refLab}`,
+        xTitle: "region",
+        tickFmt: (v) => `${v}`,
+        barFmt: (v) => `${v.toFixed(2)}`,
+      },
+    ));
+    fillLegend($(host, "region-mae-legend"), series);
+  }
+
   function renderAgreementCharts(): void {
     const agreePanels = chartPanels.filter((p) => agreementRef(p));
     if (!agreePanels.length) {
       $(host, "agree-chart").hidden = true;
       $(host, "span-agree-chart").hidden = true;
+      $(host, "span-agree-mae-chart").hidden = true;
+      $(host, "region-agree-chart").hidden = true;
+      $(host, "region-mae-chart").hidden = true;
     } else {
       const refs = unique(agreePanels.map((p) => agreementRef(p)).filter((r): r is string => !!r));
       const refLab = refs.length === 1 ? refs[0]! : refs.join("/");
@@ -1016,9 +1278,23 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
         },
         false,
       );
+      renderSpanMaeChart(
+        "span-agree-mae-chart", "span-agree-mae-plot", "span-agree-mae-legend", "span-agree-mae-kpis",
+        "span-agree-mae-title", "span-agree-mae-blurb",
+        `Position MAE vs ${refLab}`,
+        `MAE of span start and end versus ${refLab}PANEL (nt; lower is better).`,
+        (r) => {
+          const ref = agreementRef(r.panel);
+          return !!ref && r.ref === ref;
+        },
+        false,
+      );
+      renderRegionAgreeChart();
+      renderRegionMaeChart();
     }
     if (!simChartPanels().length) {
       $(host, "span-score-chart").hidden = true;
+      $(host, "span-mae-chart").hidden = true;
       return;
     }
     renderSpanScoreChart(
@@ -1026,6 +1302,14 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       "span-score-title", "span-score-blurb",
       "Position accuracy vs sim",
       `Start and end of each V/D/J interval vs simPANEL. Empty sim spans are skipped.`,
+      (r) => r.ref === "sim",
+      true,
+    );
+    renderSpanMaeChart(
+      "span-mae-chart", "span-mae-plot", "span-mae-legend", "span-mae-kpis",
+      "span-mae-title", "span-mae-blurb",
+      "Position MAE vs sim",
+      `MAE of V/D/J start and end versus simPANEL (nt; lower is better). Empty predictions are skipped.`,
       (r) => r.ref === "sim",
       true,
     );
@@ -2064,6 +2348,7 @@ export function renderViewer(host: HTMLElement, report: RunReport, access?: RunA
       { key: "v", label: "V", num: true, score: true },
       { key: "d", label: "D", num: true, score: true },
       { key: "j", label: "J", num: true, score: true },
+      { key: "c", label: "C", num: true, score: true },
       { key: "n", label: "n", num: true },
     ], rows as unknown as Record<string, unknown>[], metricSort, renderMetrics));
   }

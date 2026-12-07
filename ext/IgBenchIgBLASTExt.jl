@@ -50,9 +50,20 @@ function igblast_params(a::IgBench.IgBLASTAnnotator)
           a.additional_params)
 end
 
+# makeblastdb rejects a 0-byte FASTA; this decoy builds a D DB that never matches.
+const EMPTY_D_FASTA = joinpath(dirname(dirname(@__FILE__)), "deps", "igblast", "empty_D.fasta")
+
+function igblast_d_fasta(germline::IgBench.GermlinePaths)
+    d = germline.d
+    if isnothing(d) || !isfile(d) || filesize(d) == 0
+        isfile(EMPTY_D_FASTA) || error("missing empty D FASTA for light-chain IgBLAST: $EMPTY_D_FASTA")
+        return EMPTY_D_FASTA
+    end
+    d
+end
+
 function with_prepared_igblast(f, a::IgBench.IgBLASTAnnotator, germline::IgBench.GermlinePaths)
-    isnothing(germline.d) && error("IgBLASTAnnotator requires a D germline FASTA path")
-    dbs = IgBLAST.VDJGermlines(germline.v, germline.d, germline.j)
+    dbs = IgBLAST.VDJGermlines(germline.v, igblast_d_fasta(germline), germline.j)
     params = igblast_params(a)
     with_prepared_igblast(f, a, dbs, params, a.aux)
 end

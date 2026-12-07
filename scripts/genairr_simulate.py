@@ -66,6 +66,17 @@ def cmd_export_germline(args: argparse.Namespace) -> int:
 
     # NCBI IgBLAST aux: name, coding-frame start (0-based), chain type, CDR3 stop (0-based).
     # GenAIRR J.anchor is the 0-based first base of the conserved W/F codon.
+    cfg = args.config.lower()
+    if "igk" in cfg:
+        j_chain = "JK"
+    elif "igl" in cfg:
+        j_chain = "JL"
+    elif "tcrb" in cfg or "trb" in cfg:
+        j_chain = "JB"
+    elif "tcra" in cfg or "tra" in cfg:
+        j_chain = "JA"
+    else:
+        j_chain = "JH"
     aux_path = out / "gl.aux"
     with open(aux_path, "w", encoding="utf-8") as fh:
         fh.write("# GenAIRR-exported J anchors for IgBLAST\n")
@@ -77,7 +88,7 @@ def cmd_export_germline(args: argparse.Namespace) -> int:
                 continue
             frame = anchor % 3
             cdr3_stop = anchor - 1
-            fh.write(f"{j.name}\t{frame}\tJH\t{cdr3_stop}\n")
+            fh.write(f"{j.name}\t{frame}\t{j_chain}\t{cdr3_stop}\n")
 
     meta = out / "manifest.txt"
     meta.write_text(
@@ -103,9 +114,36 @@ def _append_flank3(records, flank: int, seed: int) -> None:
         rec["sequence"] = seq + extra
 
 
+# Paper GenAIRR matrix scenarios (swig/benchmarks/genairr/genairr_bench.py).
+_SCENARIOS = {
+    "naive": lambda e: e,
+    "shm2": lambda e: e.mutate(model="s5f", rate=0.02),
+    "shm5": lambda e: e.mutate(model="s5f", rate=0.05),
+    "shm10": lambda e: e.mutate(model="s5f", rate=0.10),
+    "realistic": lambda e: (
+        e.mutate(model="s5f", rate=0.05)
+        .primer_trim_5prime(length=(0, 15))
+        .primer_trim_3prime(length=(0, 5))
+        .polymerase_indels(count=(0, 1), insertion_prob=0.5)
+        .pcr_amplify(rate=0.002)
+        .sequencing_errors(rate=0.002)
+        .ambiguous_base_calls(count=(0, 2))
+    ),
+    "tcr_realistic": lambda e: (
+        e.primer_trim_5prime(length=(0, 15))
+        .primer_trim_3prime(length=(0, 5))
+        .polymerase_indels(count=(0, 1), insertion_prob=0.5)
+        .pcr_amplify(rate=0.002)
+        .sequencing_errors(rate=0.002)
+        .ambiguous_base_calls(count=(0, 2))
+    ),
+}
+
+
 def cmd_simulate(args: argparse.Namespace) -> int:
     import GenAIRR as ga
 
+    scenario = (args.scenario or "").strip().lower()
     indel_p = float(args.indel_p)
     if not (0.0 <= indel_p <= 1.0):
         raise SystemExit(f"--indel-p must be in [0, 1], got {indel_p}")
@@ -118,14 +156,23 @@ def cmd_simulate(args: argparse.Namespace) -> int:
         .allow_curatable_refdata()
         .recombine()
     )
-    if shm > 0.0:
-        exp = exp.mutate(model=args.mutation_model, rate=shm)
-    if indel_p > 0.0:
-        # Fraction indel_p of reads get exactly one polymerase indel.
-        exp = exp.polymerase_indels(
-            count=[(0, 1.0 - indel_p), (1, indel_p)],
-            insertion_prob=0.5,
-        )
+    if scenario:
+        if scenario not in _SCENARIOS:
+            raise SystemExit(
+                f"unknown --scenario {scenario!r}; choose from {sorted(_SCENARIOS)}"
+            )
+        exp = _SCENARIOS[scenario](exp)
+        tag = f"scenario={scenario}"
+    else:
+        if shm > 0.0:
+            exp = exp.mutate(model=args.mutation_model, rate=shm)
+        if indel_p > 0.0:
+            # Fraction indel_p of reads get exactly one polymerase indel.
+            exp = exp.polymerase_indels(
+                count=[(0, 1.0 - indel_p), (1, indel_p)],
+                insertion_prob=0.5,
+            )
+        tag = f"shm={shm} indel_p={indel_p}"
     if args.productive_only:
         exp = exp.productive_only()
 
@@ -149,7 +196,7 @@ def cmd_simulate(args: argparse.Namespace) -> int:
 
     print(
         f"wrote {len(result)} records → {out} "
-        f"(config={args.config} shm={shm} indel_p={indel_p} flank3={args.flank3})",
+        f"(config={args.config} {tag} flank3={args.flank3})",
         file=sys.stderr,
     )
     return 0
@@ -168,10 +215,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--config", default="rhesus_igh")
     s.add_argument("--n", type=int, required=True)
     s.add_argument("--seed", type=int, default=1)
+    s.add_argument("--scenario", default="",
+                   help="Paper GenAIRR scenario (naive/shm2/shm5/shm10/realistic/"
+                        "tcr_realistic). When set, overrides --shm-rate/--indel-p.")
     s.add_argument("--shm-rate", type=float, default=0.015,
-                   help="Per-base SHM rate (IgM≈0.015, IgG≈0.07)")
+                   help="Per-base SHM rate (IgM≈0.015, IgG≈0.07); ignored if --scenario")
     s.add_argument("--indel-p", type=float, default=0.003,
-                   help="Fraction of reads with one polymerase indel")
+                   help="Fraction of reads with one polymerase indel; ignored if --scenario")
     s.add_argument("--mutation-model", default="s5f", choices=("s5f", "uniform"))
     s.add_argument("--flank3", type=int, default=80,
                    help="Random 3′ bases after J so IgBench place_constant can fire")

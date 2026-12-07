@@ -98,7 +98,9 @@ function write_predictions!(s::DirectoryRunStore, panel_id::AbstractString,
 end
 
 const METRIC_TSV_COLS = ("panel", "pred", "ref", "metric", "species",
-                         "v", "d", "j", "c", "n", "v_n", "d_n", "j_n", "c_n")
+                         "v", "d", "j", "c", "n", "v_n", "d_n", "j_n", "c_n",
+                         "fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4",
+                         "fwr1_n", "cdr1_n", "fwr2_n", "cdr2_n", "fwr3_n", "cdr3_n", "fwr4_n")
 const TIMING_TSV_COLS = ("panel", "tool", "species", "wall_s", "n_sequences", "seq_per_s")
 
 tsv_cell(::Nothing) = ""

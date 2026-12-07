@@ -88,6 +88,7 @@ struct GenAIRRSource{C}
     seed::Int
     shm_rate::Float64
     indel_p::Float64
+    scenario::String
     mutation_model::String
     flank3::Int
     productive_only::Bool
@@ -122,6 +123,7 @@ function GenAIRRSource(;
                        seed::Integer = 1,
                        shm_rate::Real = GENAIRR_SHM_IGM,
                        indel_p::Real = 0.003,
+                       scenario::AbstractString = "",
                        mutation_model::AbstractString = "s5f",
                        flank3::Integer = 80,
                        # Default false: high SHM + productive_only rejection-samples for a long time.
@@ -143,7 +145,7 @@ function GenAIRRSource(;
     end
     GenAIRRSource(String(id), String(db_label), String(config), String(species),
                   String(organism_param), Int(n), Int(seed), Float64(shm_rate),
-                  Float64(indel_p), String(mutation_model), Int(flank3),
+                  Float64(indel_p), String(scenario), String(mutation_model), Int(flank3),
                   productive_only, String(label), gdir, String(python),
                   String(script), constant)
 end
@@ -189,6 +191,7 @@ function manifest_to_dict(m::DatasetManifest)
             "seed" => s.seed,
             "shm_rate" => s.shm_rate,
             "indel_p" => s.indel_p,
+            "scenario" => s.scenario,
             "mutation_model" => s.mutation_model,
             "flank3" => s.flank3,
             "label" => s.label,

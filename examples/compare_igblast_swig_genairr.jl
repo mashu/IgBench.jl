@@ -1,5 +1,10 @@
 # Compare IgBLAST vs swig-cli vs MiXCR (optional vdj-assign) on GenAIRR
-# (bundled rhesus_igh) with IgM/IgG SHM rates + secreted C placement.
+# (bundled rhesus_igh) with IgM/IgG SHM rates.
+#
+# C policy (paper default):
+#   simulate with short CH1 stubs (Illumina-like);
+#   assign against the full IMGT/GENE-DB Macaca IGHC (secreted exons joined).
+# See deps/c/NOTES.md and deps/c/PAPER.md.
 #
 # Independent of IgSim: gold alleles/spans come from GenAIRR; tools assign
 # against GenAIRR-exported V/D/J FASTA (+ gl.aux). Real AIRR is skipped by
@@ -27,10 +32,11 @@ using JSON
 IgBench.load_igblast_extension!()
 import IgBLAST
 
-const DEFAULT_C = "/home/mateusz/IgHExpressed2026/database/Macaca_mullata-IGHC.fasta"
-const GENAIRR_CONFIG = get(ENV, "IGBENCH_GENAIRR_CONFIG", "rhesus_igh")
-
 const ROOT = dirname(@__DIR__)
+# Simulate: 40 nt CH1 stubs. Assign: full IMGT/GENE-DB Macaca IGHC.
+const DEFAULT_C_SIM = joinpath(ROOT, "deps", "c", "rhesus_ighc_ch1_stubs40.fasta")
+const DEFAULT_C_ASSIGN = "/home/mateusz/IgHExpressed2026/database/Macaca_mullata-IGHC.fasta"
+const GENAIRR_CONFIG = get(ENV, "IGBENCH_GENAIRR_CONFIG", "rhesus_igh")
 const SWIG_VERSION = lstrip(get(ENV, "SWIG_VERSION", get(ENV, "SWIG_NEW", "0.39.7")), 'v')
 const MIXCR_VERSION_RAW = get(ENV, "MIXCR_VERSION", "4.7.0")
 const MIXCR_ENABLED = lowercase(get(ENV, "IGBENCH_MIXCR", "1")) ∉ ("0", "false", "no", "off")
@@ -48,7 +54,8 @@ const SWIG_GRID = lowercase(get(ENV, "IGBENCH_SWIG_GRID", "aer_r"))
 const SWIG_ONLY = lowercase(strip(get(ENV, "IGBENCH_SWIG_ONLY", "1"))) in
     ("1", "true", "yes", "on")
 const OUT = get(ENV, "IGBENCH_OUT",
-                joinpath(ROOT, "runs", "full", "igblast_swig_genairr_v$(SWIG_VERSION)_n$(N)_c"))
+                joinpath(ROOT, "runs", "full",
+                         "igblast_swig_genairr_v$(SWIG_VERSION)_n$(N)_cstubs_assignfull"))
 
 function parse_isotypes(raw::AbstractString)
     out = String[]
@@ -153,10 +160,11 @@ end
 
 function ensure_prepared_reference(bin, gp::GermlinePaths, organism::AbstractString,
                                    version::AbstractString;
-                                   c_fasta::AbstractString = "")
+                                   c_fasta::AbstractString = "",
+                                   c_tag::AbstractString = "c")
     # Keep GenAIRR-exported alleles out of the Mac-IgBLAST prepared-ref cache.
     tag0 = organism * "_genairr"
-    tag = isempty(c_fasta) ? tag0 : tag0 * "_c"
+    tag = isempty(c_fasta) ? tag0 : tag0 * "_" * c_tag
     prefix = joinpath(ROOT, "deps", "swig", "refs", "v$version", tag)
     manifest = prefix * ".swig-reference.json"
     if isfile(manifest)
@@ -253,13 +261,14 @@ end
 
 function ensure_mixcr_library(bin, gp::GermlinePaths, species::AbstractString,
                               taxon_id::Integer, version::AbstractString;
-                              c_fasta::AbstractString = "")
+                              c_fasta::AbstractString = "",
+                              c_tag::AbstractString = "c")
     IgBench.require_mixcr_license!(bin)
     isnothing(gp.d) && error("MiXCR library build requires a D germline FASTA")
     ver = lstrip(String(version), 'v')
     # Distinct from Mac-FASTA MiXCR libs used by the IgSim recipe.
     tag0 = species * "-genairr"
-    tag = isempty(c_fasta) ? tag0 : tag0 * "-c"
+    tag = isempty(c_fasta) ? tag0 : tag0 * "-" * c_tag * "-cexon1"
     out_dir = joinpath(ROOT, "deps", "mixcr", "libs", "v$ver", tag)
     mkpath(out_dir)
     lib_name = "$tag0-IGH"
@@ -269,7 +278,7 @@ function ensure_mixcr_library(bin, gp::GermlinePaths, species::AbstractString,
         return out_json
     end
     cmd = `$bin buildLibrary --v-genes-from-fasta $(gp.v) --v-gene-feature VRegion --d-genes-from-fasta $(gp.d) --j-genes-from-fasta $(gp.j) --chain IGH --taxon-id $taxon_id --species $species`
-    isempty(c_fasta) || (cmd = `$cmd --c-genes-from-fasta $c_fasta --c-gene-feature CRegion`)
+    isempty(c_fasta) || (cmd = `$cmd --c-genes-from-fasta $c_fasta --c-gene-feature CExon1`)
     cmd = `$cmd $out_json`
     println("mixcr buildLibrary → $out_json")
     err = IOBuffer()
@@ -339,9 +348,15 @@ function write_figure_tables(store::DirectoryRunStore, metrics, timing, tools, p
     panels = unique(String(r["panel"]) for r in metrics)
     refs = unique(String(r["ref"]) for r in metrics)
     cols = ("panel", "label", "tool", "ref",
-            "allele_v", "allele_d", "allele_j",
-            "span_start_v", "span_start_d", "span_start_j",
-            "span_end_v", "span_end_d", "span_end_j",
+            "allele_v", "allele_d", "allele_j", "allele_c",
+            "span_start_v", "span_start_d", "span_start_j", "span_start_c",
+            "span_end_v", "span_end_d", "span_end_j", "span_end_c",
+            "region_exact_fwr1", "region_exact_cdr1", "region_exact_fwr2",
+            "region_exact_cdr2", "region_exact_fwr3", "region_exact_cdr3",
+            "region_exact_fwr4",
+            "region_mae_fwr1", "region_mae_cdr1", "region_mae_fwr2",
+            "region_mae_cdr2", "region_mae_fwr3", "region_mae_cdr3",
+            "region_mae_fwr4",
             "wall_s", "seq_per_s", "n")
     rows = Dict{String,Any}[]
     for panel in panels
@@ -354,17 +369,36 @@ function write_figure_tables(store::DirectoryRunStore, metrics, timing, tools, p
                 st = lookup_metric(metrics, panel, tool, ref, "span_start")
                 sp = lookup_metric(metrics, panel, tool, ref, "span_end")
                 isnothing(sp) && (sp = lookup_metric(metrics, panel, tool, ref, "span_stop"))
+                rg = lookup_metric(metrics, panel, tool, ref, "region_exact")
+                rm = lookup_metric(metrics, panel, tool, ref, "region_mae")
                 tm = lookup_timing(timing, panel, tool)
                 ref_out = String(ref) in ("sim", ":sim", ":gold") ? "sim" : String(ref)
                 push!(rows, Dict{String,Any}(
                     "panel" => panel, "label" => label, "tool" => tool, "ref" => ref_out,
                     "allele_v" => al["v"], "allele_d" => al["d"], "allele_j" => al["j"],
+                    "allele_c" => get(al, "c", ""),
                     "span_start_v" => isnothing(st) ? "" : st["v"],
                     "span_start_d" => isnothing(st) ? "" : st["d"],
                     "span_start_j" => isnothing(st) ? "" : st["j"],
+                    "span_start_c" => isnothing(st) ? "" : get(st, "c", ""),
                     "span_end_v" => isnothing(sp) ? "" : sp["v"],
                     "span_end_d" => isnothing(sp) ? "" : sp["d"],
                     "span_end_j" => isnothing(sp) ? "" : sp["j"],
+                    "span_end_c" => isnothing(sp) ? "" : get(sp, "c", ""),
+                    "region_exact_fwr1" => isnothing(rg) ? "" : get(rg, "fwr1", ""),
+                    "region_exact_cdr1" => isnothing(rg) ? "" : get(rg, "cdr1", ""),
+                    "region_exact_fwr2" => isnothing(rg) ? "" : get(rg, "fwr2", ""),
+                    "region_exact_cdr2" => isnothing(rg) ? "" : get(rg, "cdr2", ""),
+                    "region_exact_fwr3" => isnothing(rg) ? "" : get(rg, "fwr3", ""),
+                    "region_exact_cdr3" => isnothing(rg) ? "" : get(rg, "cdr3", ""),
+                    "region_exact_fwr4" => isnothing(rg) ? "" : get(rg, "fwr4", ""),
+                    "region_mae_fwr1" => isnothing(rm) ? "" : get(rm, "fwr1", ""),
+                    "region_mae_cdr1" => isnothing(rm) ? "" : get(rm, "cdr1", ""),
+                    "region_mae_fwr2" => isnothing(rm) ? "" : get(rm, "fwr2", ""),
+                    "region_mae_cdr2" => isnothing(rm) ? "" : get(rm, "cdr2", ""),
+                    "region_mae_fwr3" => isnothing(rm) ? "" : get(rm, "fwr3", ""),
+                    "region_mae_cdr3" => isnothing(rm) ? "" : get(rm, "cdr3", ""),
+                    "region_mae_fwr4" => isnothing(rm) ? "" : get(rm, "fwr4", ""),
                     "wall_s" => isnothing(tm) ? "" : tm["wall_s"],
                     "seq_per_s" => isnothing(tm) ? "" : tm["seq_per_s"],
                     "n" => al["n"],
@@ -400,9 +434,19 @@ end
 const BIN = ensure_swig_cli(SWIG_VERSION)
 println("swig-cli v$SWIG_VERSION → $BIN")
 println("grid ", SWIG_GRID)
-const C_FASTA = get(ENV, "IGBENCH_C", DEFAULT_C)
-isfile(C_FASTA) || error("IGBENCH_C is not a file: $C_FASTA")
-const CONSTANT = ConstantLibrary(load_constant_alleles(C_FASTA))
+# IGBENCH_C kept as alias for sim stubs; IGBENCH_C_ASSIGN = full DB for tools.
+const C_SIM_FASTA = get(ENV, "IGBENCH_C_SIM", get(ENV, "IGBENCH_C", DEFAULT_C_SIM))
+const C_ASSIGN_SRC = get(ENV, "IGBENCH_C_ASSIGN", DEFAULT_C_ASSIGN)
+isfile(C_SIM_FASTA) || error("IGBENCH_C_SIM is not a file: $C_SIM_FASTA")
+isfile(C_ASSIGN_SRC) || error("IGBENCH_C_ASSIGN is not a file: $C_ASSIGN_SRC")
+# Illumina amplicons almost always carry the primer/CH1 stub: always include C
+# and write the full stub (capped by allele length, typically 40 or 70 nt).
+const INCLUDE_C = parse(Float64, get(ENV, "IGBENCH_INCLUDE_C", "1.0"))
+const WHOLE_FLANK = parse(Float64, get(ENV, "IGBENCH_C_WHOLE_FLANK", "1.0"))
+const CONSTANT = ConstantLibrary(load_constant_alleles(C_SIM_FASTA);
+                                 include_c = INCLUDE_C,
+                                 whole_flank = WHOLE_FLANK)
+const C_ASSIGN_ALLELES = load_constant_alleles(C_ASSIGN_SRC)
 
 const GERMLINE_DIR = get(ENV, "IGBENCH_GENAIRR_GERMLINE",
                          joinpath(ROOT, "deps", "genairr", GENAIRR_CONFIG))
@@ -423,8 +467,13 @@ println("n ", N)
 println("threads ", THREADS)
 println("indel_p ", INDEL_P, " (", round(100 * INDEL_P; digits = 2), "% of reads)")
 println("shm igm ", GENAIRR_SHM_IGM, " igg ", GENAIRR_SHM_IGG)
-println("C ", C_FASTA, " alleles ", length(CONSTANT.alleles),
+println("C sim ", C_SIM_FASTA, " alleles ", length(CONSTANT.alleles),
+        " stub_len≈", isempty(CONSTANT.alleles) ? 0 : length(CONSTANT.alleles[1].sequence),
         " include_c ", CONSTANT.include_c, " whole_flank ", CONSTANT.whole_flank)
+println("C assign ", C_ASSIGN_SRC, " alleles ", length(C_ASSIGN_ALLELES),
+        " mean_len≈",
+        isempty(C_ASSIGN_ALLELES) ? 0 :
+        round(sum(length(a.sequence) for a in C_ASSIGN_ALLELES) / length(C_ASSIGN_ALLELES); digits = 1))
 println("isotypes ", join(ISOTYPES, ", "))
 println("out ", OUT)
 println("mixcr enabled ", MIXCR_ENABLED)
@@ -473,12 +522,16 @@ function swig_prep(name, assigner, prep, extra = String[])
     )
 end
 
-const C_SECRETED = write_constant_fasta(joinpath(ROOT, "deps", "c", "rhesus_ighc_secreted.fasta"),
-                                        CONSTANT.alleles)
-println("C fasta ", C_SECRETED, " ", length(CONSTANT.alleles), " alleles")
+# Plain-header assign FASTA for tools — never overwrite the IMGT-style source.
+const C_LOCUS_TAG = (ORGANISM == "human" || SPECIES == "human") ? "human_ighc" : "rhesus_ighc"
+const C_ASSIGN_FASTA = write_constant_fasta(
+    joinpath(ROOT, "deps", "c", "$(C_LOCUS_TAG)_assign_tools.fasta"), C_ASSIGN_ALLELES)
+const STUB_LEN = isempty(CONSTANT.alleles) ? 0 : length(CONSTANT.alleles[1].sequence)
+const C_TAG = "simstubs$(STUB_LEN)_assignfull"
+println("C assign fasta ", C_ASSIGN_FASTA, " ", length(C_ASSIGN_ALLELES), " alleles tag ", C_TAG)
 
-function ensure_igblast_c_db(fasta::AbstractString)
-    prefix = joinpath(ROOT, "deps", "igblast", "c", "rhesus_ighc")
+function ensure_igblast_c_db(fasta::AbstractString, tag::AbstractString)
+    prefix = joinpath(ROOT, "deps", "igblast", "c", "$(C_LOCUS_TAG)_" * tag)
     stamp = prefix * ".nin"
     if isfile(stamp) && mtime(stamp) >= mtime(fasta)
         println("using IgBLAST C db $prefix")
@@ -493,9 +546,10 @@ function ensure_igblast_c_db(fasta::AbstractString)
     prefix
 end
 
-const C_DB = ensure_igblast_c_db(C_SECRETED)
+const C_DB = ensure_igblast_c_db(C_ASSIGN_FASTA, C_TAG)
 
-PREP = ensure_prepared_reference(BIN, gp, ORGANISM, SWIG_VERSION; c_fasta = C_SECRETED)
+PREP = ensure_prepared_reference(BIN, gp, ORGANISM, SWIG_VERSION;
+                                 c_fasta = C_ASSIGN_FASTA, c_tag = C_TAG)
 println("prepared-reference ", PREP)
 isfile(AUX) || error("IGBENCH_AUX is not a file: $AUX")
 
@@ -529,7 +583,8 @@ else
     end
     for ver in extra_swig_versions_genairr()
         extra_bin = ensure_swig_cli(ver)
-        extra_prep = ensure_prepared_reference(extra_bin, gp, ORGANISM, ver; c_fasta = C_SECRETED)
+        extra_prep = ensure_prepared_reference(extra_bin, gp, ORGANISM, ver;
+                                               c_fasta = C_ASSIGN_FASTA, c_tag = C_TAG)
         push!(tools, swig_default_profile("swig-v$ver", extra_bin, extra_prep))
         println("swig v$ver → $extra_bin  profile r_optimized")
     end
@@ -539,7 +594,7 @@ if MIXCR_ENABLED
     MIXCR_BIN, MIXCR_VER = ensure_mixcr(MIXCR_VERSION_RAW)
     println("mixcr v$MIXCR_VER → $MIXCR_BIN")
     MIXCR_LIB = ensure_mixcr_library(MIXCR_BIN, gp, ORGANISM, MIXCR_TAXON_ID, MIXCR_VER;
-                                     c_fasta = C_SECRETED)
+                                     c_fasta = C_ASSIGN_FASTA, c_tag = C_TAG)
     println("mixcr library ", MIXCR_LIB)
     push!(tools, MiXCRAnnotator(;
         name = "mixcr",

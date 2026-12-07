@@ -131,7 +131,10 @@ struct CallExtra <: AbstractMetric end
 metric_name(::CallExtra) = "call_extra"
 evaluate(::CallExtra, pred, ref) = locus_absent_gold_scores(pred, ref, call_is_present)
 
-"""Mean of a span score_fn per locus; empty gold spans skipped."""
+"""Mean of a span score_fn per locus; empty gold spans skipped.
+
+`NaN` scores (e.g. empty pred for MAE) are skipped and do not enter `n`.
+"""
 function locus_span_scores(pred::AbstractVector{CallRecord},
                            ref::AbstractVector{CallRecord},
                            score_fn)
@@ -142,10 +145,23 @@ function locus_span_scores(pred::AbstractVector{CallRecord},
         for i in eachindex(pred)
             gold = getr(ref[i])
             isempty(gold) && continue
-            s += Float64(score_fn(getp(pred[i]), gold))
+            v = Float64(score_fn(getp(pred[i]), gold))
+            isnan(v) && continue
+            s += v
             n += 1
         end
         n == 0 ? NaN : s / n
+    end
+    function scored_n(getp, getr)
+        n = 0
+        for i in eachindex(pred)
+            gold = getr(ref[i])
+            isempty(gold) && continue
+            v = Float64(score_fn(getp(pred[i]), gold))
+            isnan(v) && continue
+            n += 1
+        end
+        n
     end
     MetricValue(
         v = mean_score(r -> r.v_span, r -> r.v_span),
@@ -153,10 +169,10 @@ function locus_span_scores(pred::AbstractVector{CallRecord},
         j = mean_score(r -> r.j_span, r -> r.j_span),
         c = mean_score(r -> r.c_span, r -> r.c_span),
         n = length(pred),
-        d_n = count(r -> !isempty(r.d_span), ref),
-        v_n = count(r -> !isempty(r.v_span), ref),
-        j_n = count(r -> !isempty(r.j_span), ref),
-        c_n = count(r -> !isempty(r.c_span), ref),
+        d_n = scored_n(r -> r.d_span, r -> r.d_span),
+        v_n = scored_n(r -> r.v_span, r -> r.v_span),
+        j_n = scored_n(r -> r.j_span, r -> r.j_span),
+        c_n = scored_n(r -> r.c_span, r -> r.c_span),
     )
 end
 
@@ -191,15 +207,108 @@ struct SpanPresent <: AbstractMetric end
 metric_name(::SpanPresent) = "span_present"
 evaluate(::SpanPresent, pred, ref) = locus_span_scores(pred, ref, span_is_present)
 
+"""Mean absolute start error (nt). Empty pred skipped."""
+struct SpanStartMae <: AbstractMetric end
+metric_name(::SpanStartMae) = "span_start_mae"
+evaluate(::SpanStartMae, pred, ref) = locus_span_scores(pred, ref, span_start_mae)
+
+"""Mean absolute end error (nt). Empty pred skipped."""
+struct SpanEndMae <: AbstractMetric end
+metric_name(::SpanEndMae) = "span_end_mae"
+evaluate(::SpanEndMae, pred, ref) = locus_span_scores(pred, ref, span_end_mae)
+
+"""Mean of absolute start and end errors (nt). Empty pred skipped."""
+struct SpanMae <: AbstractMetric end
+metric_name(::SpanMae) = "span_mae"
+evaluate(::SpanMae, pred, ref) = locus_span_scores(pred, ref, span_mae)
+
+"""Mean of a region span score_fn; empty gold region spans skipped.
+
+`NaN` scores (e.g. empty pred for MAE) are skipped and do not enter `*_n`.
+"""
+function region_span_scores(pred::AbstractVector{CallRecord},
+                            ref::AbstractVector{CallRecord},
+                            score_fn)
+    length(pred) == length(ref) || error("pred/ref length mismatch")
+    function mean_score(name::Symbol)
+        s = 0.0
+        n = 0
+        for i in eachindex(pred)
+            gold = region_span(ref[i], name)
+            isempty(gold) && continue
+            v = Float64(score_fn(region_span(pred[i], name), gold))
+            isnan(v) && continue
+            s += v
+            n += 1
+        end
+        n == 0 ? NaN : s / n, n
+    end
+    vals = NamedTuple{REGION_NAMES}(mean_score(name) for name in REGION_NAMES)
+    RegionMetricValue(
+        fwr1 = vals.fwr1[1], cdr1 = vals.cdr1[1], fwr2 = vals.fwr2[1], cdr2 = vals.cdr2[1],
+        fwr3 = vals.fwr3[1], cdr3 = vals.cdr3[1], fwr4 = vals.fwr4[1],
+        n = length(pred),
+        fwr1_n = vals.fwr1[2], cdr1_n = vals.cdr1[2], fwr2_n = vals.fwr2[2], cdr2_n = vals.cdr2[2],
+        fwr3_n = vals.fwr3[2], cdr3_n = vals.cdr3[2], fwr4_n = vals.fwr4[2],
+    )
+end
+
+"""Mean FWR/CDR span IoU. Missing pred vs present gold = 0."""
+struct RegionIoU <: AbstractMetric end
+metric_name(::RegionIoU) = "region_iou"
+evaluate(::RegionIoU, pred, ref) = region_span_scores(pred, ref, span_iou)
+
+"""Fraction of reads where FWR/CDR start and end both equal gold."""
+struct RegionExact <: AbstractMetric end
+metric_name(::RegionExact) = "region_exact"
+evaluate(::RegionExact, pred, ref) = region_span_scores(pred, ref, span_exact)
+
+"""Fraction of reads where FWR/CDR start equals gold."""
+struct RegionStart <: AbstractMetric end
+metric_name(::RegionStart) = "region_start"
+evaluate(::RegionStart, pred, ref) = region_span_scores(pred, ref, span_start)
+
+"""Fraction of reads where FWR/CDR end equals gold."""
+struct RegionEnd <: AbstractMetric end
+metric_name(::RegionEnd) = "region_end"
+evaluate(::RegionEnd, pred, ref) = region_span_scores(pred, ref, span_end)
+
+"""Fraction of present-gold FWR/CDR spans where the tool emitted an interval."""
+struct RegionPresent <: AbstractMetric end
+metric_name(::RegionPresent) = "region_present"
+evaluate(::RegionPresent, pred, ref) = region_span_scores(pred, ref, span_is_present)
+
+"""Mean absolute FWR/CDR start error (nt). Empty pred skipped."""
+struct RegionStartMae <: AbstractMetric end
+metric_name(::RegionStartMae) = "region_start_mae"
+evaluate(::RegionStartMae, pred, ref) = region_span_scores(pred, ref, span_start_mae)
+
+"""Mean absolute FWR/CDR end error (nt). Empty pred skipped."""
+struct RegionEndMae <: AbstractMetric end
+metric_name(::RegionEndMae) = "region_end_mae"
+evaluate(::RegionEndMae, pred, ref) = region_span_scores(pred, ref, span_end_mae)
+
+"""Mean of absolute FWR/CDR start and end errors (nt). Empty pred skipped."""
+struct RegionMae <: AbstractMetric end
+metric_name(::RegionMae) = "region_mae"
+evaluate(::RegionMae, pred, ref) = region_span_scores(pred, ref, span_mae)
+
 """Default metric set: allele score plus independent span edge metrics.
 
 `SpanExact` is available but not default — headline span scores are start/end.
+FWR/CDR region metrics are omitted here: simulators rarely ship gold regions.
 """
 default_metrics() = AbstractMetric[AlleleAccuracy(), CallPresent(), CallExtra(), SpanIoU(),
-                                   SpanStart(), SpanEnd(), SpanPresent()]
+                                   SpanStart(), SpanEnd(), SpanPresent(),
+                                   SpanMae(), SpanStartMae(), SpanEndMae()]
 
-"""Tool-vs-tool: same metric set (allele + spans)."""
-agreement_metrics() = default_metrics()
+"""Tool-vs-tool: allele + VDJ spans + FWR/CDR regions (e.g. vs IgBLAST-aux)."""
+agreement_metrics() = AbstractMetric[AlleleAccuracy(), CallPresent(), CallExtra(), SpanIoU(),
+                                     SpanStart(), SpanEnd(), SpanPresent(),
+                                     SpanMae(), SpanStartMae(), SpanEndMae(),
+                                     RegionIoU(), RegionExact(), RegionStart(),
+                                     RegionEnd(), RegionPresent(),
+                                     RegionMae(), RegionStartMae(), RegionEndMae()]
 
 """
     call_metrics(v_pred, d_pred, j_pred, v_gold, d_gold, j_gold) -> MetricValue
