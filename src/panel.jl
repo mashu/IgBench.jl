@@ -196,13 +196,16 @@ end
 
 function load_panel(p::AirrPanel)
     src = p.source
-    rows = read_airr_calls(src.path; max_rows = p.n, skip_nonproductive = false)
+    rows = read_calls(src.path; max_rows = p.n, skip_nonproductive = false)
     gold = nothing
     if src.use_gold
+        is_fasta_path(src.path) &&
+            error("AirrPanel $(p.id): use_gold=true needs AIRR calls, got FASTA $(src.path)")
         names = germline_allele_names(src.gold_germline)
         validate_gold_calls!(rows, names, p.id)
         gold = rows
     else
+        # FASTA loaders already emit empty calls; AIRR paths strip labels.
         rows = CallRecord[sequence_only(r) for r in rows]
     end
     ids = String[r.sequence_id for r in rows]

@@ -110,6 +110,64 @@ span_start_str(s::Span) = isempty(s) ? "" : string(s.start)
 span_end_str(s::Span) = isempty(s) ? "" : string(s.stop)
 span_stop_str(s::Span) = span_end_str(s)
 
+"""True for FASTA paths (optionally `.gz`)."""
+function is_fasta_path(path::AbstractString)
+    name = lowercase(String(path))
+    endswith(name, ".fasta") || endswith(name, ".fa") ||
+        endswith(name, ".fasta.gz") || endswith(name, ".fa.gz") ||
+        endswith(name, ".fna") || endswith(name, ".fna.gz")
+end
+
+"""
+    read_fasta_calls(path; max_rows) -> Vector{CallRecord}
+
+Stream FASTA / FASTA.gz into sequence-only [`CallRecord`](@ref)s (empty V/D/J).
+"""
+function read_fasta_calls(path::AbstractString;
+                          max_rows::Union{Nothing,Integer} = nothing)
+    records = CallRecord[]
+    limit = isnothing(max_rows) ? typemax(Int) : Int(max_rows)
+    open_airr_read(path) do io
+        id = ""
+        buf = IOBuffer()
+        function flush!()
+            isempty(id) && return
+            seq = String(take!(buf))
+            isempty(seq) && return
+            length(records) < limit || return
+            push!(records, CallRecord(id, seq, "", "", ""))
+        end
+        for line in eachline(io)
+            length(records) >= limit && break
+            if startswith(line, '>')
+                flush!()
+                length(records) >= limit && break
+                parts = split(lstrip(line[2:end]))
+                id = isempty(parts) ? "" : String(parts[1])
+                take!(buf)
+            else
+                write(buf, strip(line))
+            end
+        end
+        length(records) < limit && flush!()
+    end
+    records
+end
+
+"""
+    read_calls(path; max_rows, skip_nonproductive) -> Vector{CallRecord}
+
+AIRR TSV or FASTA (plain / `.gz`), chosen by path extension.
+"""
+function read_calls(path::AbstractString;
+                    max_rows::Union{Nothing,Integer} = nothing,
+                    skip_nonproductive::Bool = false)
+    if is_fasta_path(path)
+        return read_fasta_calls(path; max_rows)
+    end
+    read_airr_calls(path; max_rows, skip_nonproductive)
+end
+
 """
     read_airr_calls(path; max_rows, skip_nonproductive) -> Vector{CallRecord}
 
